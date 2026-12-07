@@ -1,0 +1,11 @@
+target/
+downloads/
+*.mp4
+*.m4a
+*.webm
+*.mkv
+*.part
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
