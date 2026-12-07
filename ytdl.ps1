@@ -10,7 +10,7 @@ if (-not (Test-Path $JarPath)) {
     try {
         & mvn package -DskipTests
         if ($LASTEXITCODE -ne 0) {
-            Write-Error "Maven build failed. Please verify JDK 8 and Maven are installed."
+            Write-Error "Maven build failed. Please verify JDK 21 and Maven are installed."
             exit $LASTEXITCODE
         }
     } finally {
@@ -18,5 +18,5 @@ if (-not (Test-Path $JarPath)) {
     }
 }
 
-& java "-Dfile.encoding=UTF-8" "-Dsun.stdout.encoding=UTF-8" "-Dsun.stderr.encoding=UTF-8" "-Djava.net.useSystemProxies=true" -jar $JarPath @args
+& java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" "-Djava.net.useSystemProxies=true" -jar $JarPath @args
 exit $LASTEXITCODE

@@ -133,7 +133,7 @@ public final class InteractiveShell {
 
     private void printBanner() {
         out.println("========================================================================");
-        out.println("                  CLI Video Downloader (Java 8) v" + CliParser.APP_VERSION);
+        out.println("                 CLI Video Downloader (Java 21) v" + CliParser.APP_VERSION);
         out.println("========================================================================");
         out.println("Proxy      : " + service.getProxyConfig().getSourceDescription());
         out.println("Mux Engine : " + (service.isFfmpegAvailable()

@@ -63,7 +63,7 @@ public final class ProxyConfig {
             }
         }
 
-        // Check Windows Internet Settings Registry directly (reliable across Java 8 on Windows 10/11)
+        // Check Windows Internet Settings Registry directly (reliable on Windows 10/11)
         if (isWindows()) {
             ProxyConfig winProxy = detectWindowsRegistryProxy();
             if (winProxy != null) {

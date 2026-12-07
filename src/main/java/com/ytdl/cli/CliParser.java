@@ -94,7 +94,7 @@ public final class CliParser {
 
     public static String buildHelpText() {
         return ""
-                + "CLI Video Downloader (Java 8) v" + APP_VERSION + "\n"
+                + "CLI Video Downloader (Java 21) v" + APP_VERSION + "\n"
                 + "\n"
                 + "Usage:\n"
                 + "  ytdl                          Launch interactive CLI mode\n"

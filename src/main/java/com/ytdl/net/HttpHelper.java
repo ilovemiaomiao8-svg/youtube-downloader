@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -14,7 +16,7 @@ import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Lightweight, proxy-aware HTTP helper built on standard Java 8 HttpURLConnection.
+ * Lightweight, proxy-aware HTTP helper built on standard Java HttpURLConnection.
  */
 public final class HttpHelper {
 
@@ -111,8 +113,7 @@ public final class HttpHelper {
                     if (location == null || location.isEmpty()) {
                         return currentUrl;
                     }
-                    URL resolved = new URL(new URL(currentUrl), location);
-                    currentUrl = resolved.toString();
+                    currentUrl = resolveRedirectUrl(currentUrl, location);
                     continue;
                 }
                 return currentUrl;
@@ -139,8 +140,7 @@ public final class HttpHelper {
                 if (location == null || location.isEmpty()) {
                     throw new IOException("HTTP " + status + " redirect missing Location header: " + currentUrl);
                 }
-                URL resolved = new URL(new URL(currentUrl), location);
-                currentUrl = resolved.toString();
+                currentUrl = resolveRedirectUrl(currentUrl, location);
                 continue;
             }
             return conn;
@@ -207,7 +207,7 @@ public final class HttpHelper {
 
     private HttpURLConnection openBaseConnection(String urlStr, String method, Map<String, String> headers)
             throws IOException {
-        URL url = new URL(urlStr);
+        URL url = toUrl(urlStr);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection(proxyConfig.getProxy());
         conn.setRequestMethod(method);
         conn.setConnectTimeout(connectTimeoutMs);
@@ -227,6 +227,22 @@ public final class HttpHelper {
             }
         }
         return conn;
+    }
+
+    private static URL toUrl(String urlStr) throws IOException {
+        try {
+            return new URI(urlStr).toURL();
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            throw new IOException("Invalid URL: " + urlStr, e);
+        }
+    }
+
+    private static String resolveRedirectUrl(String baseUrl, String location) throws IOException {
+        try {
+            return new URI(baseUrl).resolve(location).toString();
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            throw new IOException("Invalid redirect URL: " + location, e);
+        }
     }
 
     private static boolean isRedirect(int status) {

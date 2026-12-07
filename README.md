@@ -5,8 +5,8 @@
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/Java-8+-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 8+" />
-  <img src="https://img.shields.io/badge/Maven-3.6+-C71A36?style=for-the-badge&logo=apachemaven&logoColor=white" alt="Maven 3.6+" />
+  <img src="https://img.shields.io/badge/Java-21+-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" />
+  <img src="https://img.shields.io/badge/Maven-3.9+-C71A36?style=for-the-badge&logo=apachemaven&logoColor=white" alt="Maven 3.9+" />
   <img src="https://img.shields.io/badge/Version-1.1.0-FF1E4D?style=for-the-badge" alt="Version 1.1.0" />
   <img src="https://img.shields.io/badge/Zero%20External%20Binaries-Pure%20Java%201080p60-06B6D4?style=for-the-badge" alt="Zero External Binaries" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-1E293B?style=for-the-badge" alt="Cross Platform" />
@@ -79,7 +79,7 @@
 
 | Capability | Pure-Java Mode (Default) | With Optional FFmpeg on `PATH` |
 | --- | :---: | :---: |
-| External binaries required | **None** (JDK 8 only) | `ffmpeg` |
+| External binaries required | **None** (JDK 21 only) | `ffmpeg` |
 | Progressive MP4 (`360p`) | Yes | Yes |
 | Adaptive Full HD (`720p` / `1080p` / `1080p60` H.264 + AAC) | **Yes (Pure-Java MP4 mux)** | Yes |
 | Audio-only extraction (`M4A` / `WebM`) | Yes | Yes |
@@ -91,8 +91,8 @@
 
 ### Prerequisites
 
-- **JDK 8+** (OpenJDK / Eclipse Temurin 1.8 or later)
-- **Apache Maven 3.6+** (for building from source)
+- **JDK 21+** (OpenJDK / Eclipse Temurin 21 or later)
+- **Apache Maven 3.9+** (for building from source)
 
 ### 1. Build the Executable Fat JAR
 
@@ -199,7 +199,7 @@ flowchart LR
 
 ```text
 youtube-downloader/
-├── pom.xml                                  # Maven build config (Java 8 + Shade Fat JAR)
+├── pom.xml                                  # Maven build config (Java 21 + Shade Fat JAR)
 ├── ytdl.bat                                 # Windows CMD launcher script
 ├── ytdl.ps1                                 # Windows PowerShell launcher script
 ├── build.bat                                # One-click build and test script

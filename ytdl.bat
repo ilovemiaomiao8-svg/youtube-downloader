@@ -11,11 +11,11 @@ if not exist "%JAR_PATH%" (
     call mvn package -DskipTests
     if errorlevel 1 (
         popd
-        echo [ERROR] Maven build failed. Please verify JDK 8 and Maven are installed.
+        echo [ERROR] Maven build failed. Please verify JDK 21 and Maven are installed.
         exit /b 1
     )
     popd
 )
 
-java -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar "%JAR_PATH%" %*
+java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar "%JAR_PATH%" %*
 exit /b %ERRORLEVEL%
