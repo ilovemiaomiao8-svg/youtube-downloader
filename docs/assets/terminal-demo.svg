@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="530" viewBox="0 0 1100 530" role="img" aria-label="YouTube CLI Video Downloader Terminal Session Preview">
+  <defs>
+    <linearGradient id="winBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0D1117"/>
+      <stop offset="100%" stop-color="#090D14"/>
+    </linearGradient>
+    <linearGradient id="titleBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#161B22"/>
+      <stop offset="100%" stop-color="#1A1F2E"/>
+    </linearGradient>
+    <linearGradient id="topGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF003C"/>
+      <stop offset="50%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="videoBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF1E4D"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="audioBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <clipPath id="termClip">
+      <rect x="0" y="0" width="1100" height="530" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#termClip)">
+    <!-- Terminal body -->
+    <rect width="1100" height="530" fill="url(#winBg)"/>
+    <!-- Title bar -->
+    <rect x="0" y="0" width="1100" height="44" fill="url(#titleBar)"/>
+    <rect x="0" y="0" width="1100" height="2.5" fill="url(#topGlow)"/>
+    <line x1="0" y1="44" x2="1100" y2="44" stroke="#263042" stroke-width="1"/>
+
+    <!-- Window controls -->
+    <circle cx="26" cy="22" r="6.5" fill="#FF5F56"/>
+    <circle cx="48" cy="22" r="6.5" fill="#FFBD2E"/>
+    <circle cx="70" cy="22" r="6.5" fill="#27C93F"/>
+    <text x="550" y="27" text-anchor="middle" fill="#8B949E" font-family="'Cascadia Code', Consolas, Menlo, monospace" font-size="13" font-weight="600">
+      PowerShell — .\ytdl.bat  (YouTube CLI Video Downloader v1.1.0)
+    </text>
+
+    <!-- Outer border -->
+    <rect x="1" y="1" width="1098" height="528" rx="15" fill="none" stroke="#30363D" stroke-width="1.5"/>
+
+    <!-- Terminal Lines -->
+    <g font-family="'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace" font-size="14">
+      <!-- Command prompt -->
+      <text x="30" y="80">
+        <tspan fill="#34D399" font-weight="700">PS C:\youtube-downloader&gt;</tspan>
+        <tspan fill="#F8FAFC"> .\ytdl.bat </tspan>
+        <tspan fill="#38BDF8">"https://www.youtube.com/watch?v=xxxx"</tspan>
+        <tspan fill="#FBBF24"> -q 1080p -t 4</tspan>
+      </text>
+
+      <!-- Fetching line -->
+      <text x="30" y="110" fill="#94A3B8">Fetching video metadata (ID: xxxxxxxxxxx)...</text>
+
+      <!-- Metadata card -->
+      <rect x="30" y="126" width="1040" height="92" rx="10" fill="#111827" stroke="#26334A" stroke-width="1"/>
+      <text x="50" y="154">
+        <tspan fill="#64748B">Title    : </tspan>
+        <tspan fill="#F8FAFC" font-weight="700">Full HD 1080p60 Sample Video Presentation</tspan>
+      </text>
+      <text x="50" y="180">
+        <tspan fill="#64748B">Author   : </tspan>
+        <tspan fill="#E2E8F0">Sample Creator</tspan>
+      </text>
+      <text x="50" y="206">
+        <tspan fill="#64748B">Duration : </tspan>
+        <tspan fill="#38BDF8">19:08</tspan>
+        <tspan fill="#475569">   |   </tspan>
+        <tspan fill="#64748B">Views : </tspan>
+        <tspan fill="#38BDF8">1,245,890</tspan>
+        <tspan fill="#475569">   |   </tspan>
+        <tspan fill="#64748B">ID : </tspan>
+        <tspan fill="#E2E8F0">xxxxxxxxxxx</tspan>
+      </text>
+
+      <!-- Stream plan -->
+      <text x="30" y="248">
+        <tspan fill="#64748B">Strategy : </tspan>
+        <tspan fill="#F472B6" font-weight="600">HD MP4 (1080p H.264+AAC pure-Java mux)</tspan>
+      </text>
+      <text x="30" y="272">
+        <tspan fill="#64748B">Video    : </tspan>
+        <tspan fill="#E2E8F0">itag=137 (1080p, H.264, 116.74 MB)</tspan>
+      </text>
+      <text x="30" y="296">
+        <tspan fill="#64748B">Audio    : </tspan>
+        <tspan fill="#E2E8F0">itag=140 (129kbps, AAC, 17.72 MB)</tspan>
+      </text>
+      <text x="30" y="320">
+        <tspan fill="#64748B">Output   : </tspan>
+        <tspan fill="#94A3B8">.\downloads\Full HD 1080p60 Sample Video Presentation.mp4</tspan>
+      </text>
+
+      <!-- Video progress bar -->
+      <text x="30" y="360">
+        <tspan fill="#FF4D6D" font-weight="700">[Video]</tspan>
+      </text>
+      <rect x="104" y="348" width="290" height="14" rx="7" fill="#1E293B"/>
+      <rect x="104" y="348" width="290" height="14" rx="7" fill="url(#videoBar)"/>
+      <text x="410" y="360">
+        <tspan fill="#F8FAFC" font-weight="700">100.0%</tspan>
+        <tspan fill="#475569"> | </tspan>
+        <tspan fill="#CBD5E1">116.74 MB / 116.74 MB</tspan>
+        <tspan fill="#475569"> | </tspan>
+        <tspan fill="#38BDF8" font-weight="600">21.11 MB/s</tspan>
+        <tspan fill="#475569"> | </tspan>
+        <tspan fill="#94A3B8">ETA 00:00</tspan>
+      </text>
+
+      <!-- Audio progress bar -->
+      <text x="30" y="392">
+        <tspan fill="#34D399" font-weight="700">[Audio]</tspan>
+      </text>
+      <rect x="104" y="380" width="290" height="14" rx="7" fill="#1E293B"/>
+      <rect x="104" y="380" width="290" height="14" rx="7" fill="url(#audioBar)"/>
+      <text x="410" y="392">
+        <tspan fill="#F8FAFC" font-weight="700">100.0%</tspan>
+        <tspan fill="#475569"> | </tspan>
+        <tspan fill="#CBD5E1"> 17.72 MB /  17.72 MB</tspan>
+        <tspan fill="#475569"> | </tspan>
+        <tspan fill="#34D399" font-weight="600">20.11 MB/s</tspan>
+        <tspan fill="#475569"> | </tspan>
+        <tspan fill="#94A3B8">ETA 00:00</tspan>
+      </text>
+
+      <!-- Muxing status -->
+      <text x="30" y="426">
+        <tspan fill="#FBBF24" font-weight="700">[Mux]</tspan>
+        <tspan fill="#CBD5E1"> Merging video and audio with PureJava MP4 Muxer (mp4parser)... </tspan>
+        <tspan fill="#34D399" font-weight="700">Done!</tspan>
+      </text>
+
+      <!-- Completion summary banner -->
+      <rect x="30" y="446" width="1040" height="60" rx="10" fill="#0D231C" stroke="#1E4D3B" stroke-width="1.2"/>
+      <text x="50" y="472" fill="#34D399" font-weight="700">Download complete!</text>
+      <text x="50" y="494">
+        <tspan fill="#94A3B8">Size : </tspan>
+        <tspan fill="#F8FAFC" font-weight="600">134.38 MB</tspan>
+        <tspan fill="#334155">   |   </tspan>
+        <tspan fill="#94A3B8">Elapsed : </tspan>
+        <tspan fill="#38BDF8" font-weight="600">8.9s</tspan>
+        <tspan fill="#334155">   |   </tspan>
+        <tspan fill="#94A3B8">Avg Speed : </tspan>
+        <tspan fill="#34D399" font-weight="600">15.12 MB/s</tspan>
+      </text>
+    </g>
+  </g>
+</svg>
