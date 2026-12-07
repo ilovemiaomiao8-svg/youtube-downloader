@@ -33,7 +33,7 @@ public final class InteractiveShell {
 
         while (true) {
             out.println();
-            out.print("Enter YouTube video URL (type 'h' for help, 'q' to quit): ");
+            out.print("Enter video URL (type 'h' for help, 'q' to quit): ");
             out.flush();
 
             String line;
@@ -133,7 +133,7 @@ public final class InteractiveShell {
 
     private void printBanner() {
         out.println("========================================================================");
-        out.println("         YouTube CLI Video Downloader (Java 8) v" + CliParser.APP_VERSION);
+        out.println("                  CLI Video Downloader (Java 8) v" + CliParser.APP_VERSION);
         out.println("========================================================================");
         out.println("Proxy      : " + service.getProxyConfig().getSourceDescription());
         out.println("Mux Engine : " + (service.isFfmpegAvailable()

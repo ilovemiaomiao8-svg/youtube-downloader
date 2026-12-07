@@ -1,7 +1,7 @@
 package com.ytdl.cli;
 
 /**
- * Parsed command-line options for the YouTube downloader CLI.
+ * Parsed command-line options for the video downloader CLI.
  */
 public final class CliOptions {
 

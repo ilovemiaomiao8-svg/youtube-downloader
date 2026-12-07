@@ -27,7 +27,7 @@ public final class UrlParser {
      */
     public static String extractVideoId(String input) {
         if (input == null || input.trim().isEmpty()) {
-            throw new IllegalArgumentException("URL cannot be empty. Please provide a valid YouTube video URL or 11-character video ID.");
+            throw new IllegalArgumentException("URL cannot be empty. Please provide a valid video URL or video ID.");
         }
 
         String trimmed = stripSurroundingQuotes(stripInvisibleChars(input).trim());
@@ -52,7 +52,7 @@ public final class UrlParser {
 
         String host = uri.getHost();
         if (host == null) {
-            throw new IllegalArgumentException("Invalid YouTube URL: " + input);
+            throw new IllegalArgumentException("Invalid video URL: " + input);
         }
         String lowerHost = host.toLowerCase(Locale.ROOT);
         if (lowerHost.startsWith("www.")) {
@@ -102,11 +102,10 @@ public final class UrlParser {
             }
 
             throw new IllegalArgumentException(
-                    "Unable to identify a video ID from this YouTube URL: " + input
-                            + "\nSupported formats: https://www.youtube.com/watch?v=xxxx, https://youtu.be/xxxx, https://www.youtube.com/shorts/xxxx");
+                    "Unable to identify a video ID from this URL: " + input);
         }
 
-        throw new IllegalArgumentException("Unsupported domain (" + host + "). Please enter a YouTube URL (youtube.com or youtu.be).");
+        throw new IllegalArgumentException("Unsupported domain (" + host + "). Please enter a supported video URL.");
     }
 
     public static boolean isValidVideoId(String id) {

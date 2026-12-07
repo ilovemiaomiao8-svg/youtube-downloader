@@ -10,7 +10,7 @@ import com.ytdl.youtube.VideoInfo;
 import java.io.IOException;
 
 /**
- * Main entry point for the YouTube CLI Downloader.
+ * Main entry point for the CLI Video Downloader.
  */
 public final class Main {
 
@@ -45,7 +45,7 @@ public final class Main {
         }
 
         if (options.isShowVersion()) {
-            System.out.println("youtube-downloader v" + CliParser.APP_VERSION + " (Java " + System.getProperty("java.version") + ")");
+            System.out.println("ytdl v" + CliParser.APP_VERSION + " (Java " + System.getProperty("java.version") + ")");
             return 0;
         }
 

@@ -1,7 +1,7 @@
 package com.ytdl.cli;
 
 /**
- * Parses CLI flags and positional arguments for the YouTube downloader.
+ * Parses CLI flags and positional arguments for the video downloader.
  */
 public final class CliParser {
 
@@ -94,11 +94,11 @@ public final class CliParser {
 
     public static String buildHelpText() {
         return ""
-                + "YouTube CLI Video Downloader (Java 8) v" + APP_VERSION + "\n"
+                + "CLI Video Downloader (Java 8) v" + APP_VERSION + "\n"
                 + "\n"
                 + "Usage:\n"
                 + "  ytdl                          Launch interactive CLI mode\n"
-                + "  ytdl <YouTube URL> [options]  Download a video directly from the command line\n"
+                + "  ytdl <video URL> [options]    Download a video directly from the command line\n"
                 + "\n"
                 + "Options:\n"
                 + "  -o, --output <path>           Output directory or file path (default: ./downloads)\n"
@@ -119,10 +119,10 @@ public final class CliParser {
                 + "  -v, --version                 Show version information\n"
                 + "\n"
                 + "Examples:\n"
-                + "  ytdl https://www.youtube.com/watch?v=xxxx\n"
-                + "  ytdl https://youtu.be/xxxx -q 1080p -o D:\\Videos\n"
-                + "  ytdl https://www.youtube.com/watch?v=xxxx -q audio\n"
-                + "  ytdl https://www.youtube.com/watch?v=xxxx -F\n"
-                + "  ytdl https://www.youtube.com/watch?v=xxxx -f 137+140\n";
+                + "  ytdl <url>\n"
+                + "  ytdl <url> -q 1080p -o D:\\Videos\n"
+                + "  ytdl <url> -q audio\n"
+                + "  ytdl <url> -F\n"
+                + "  ytdl <url> -f 137+140\n";
     }
 }
