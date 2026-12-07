@@ -67,7 +67,7 @@ public final class InteractiveShell {
 
     private void handleSingleVideo(String urlInput) {
         try {
-            VideoInfo info = service.fetchInfo(urlInput);
+            VideoInfo info = service.fetchInfo(urlInput, reader);
             FormatTablePrinter.printVideoSummary(out, info);
 
             out.println("Select download option:");

@@ -1,14 +1,21 @@
 package com.ytdl.youtube;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Immutable representation of a single playable YouTube media stream (progressive or adaptive).
+ * Immutable representation of a single playable media stream (progressive or adaptive).
  */
 public final class StreamFormat {
 
     private final int itag;
     private final String url;
+    private final List<String> backupUrls;
+    private final Map<String, String> requestHeaders;
     private final String mimeType;
     private final String container;
     private final String codecs;
@@ -30,6 +37,8 @@ public final class StreamFormat {
     private StreamFormat(Builder builder) {
         this.itag = builder.itag;
         this.url = builder.url;
+        this.backupUrls = Collections.unmodifiableList(new ArrayList<String>(builder.backupUrls));
+        this.requestHeaders = Collections.unmodifiableMap(new LinkedHashMap<String, String>(builder.requestHeaders));
         this.mimeType = builder.mimeType;
         this.container = builder.container;
         this.codecs = builder.codecs;
@@ -55,6 +64,14 @@ public final class StreamFormat {
 
     public String getUrl() {
         return url;
+    }
+
+    public List<String> getBackupUrls() {
+        return backupUrls;
+    }
+
+    public Map<String, String> getRequestHeaders() {
+        return requestHeaders;
     }
 
     public String getMimeType() {
@@ -156,8 +173,20 @@ public final class StreamFormat {
         return codecs != null && codecs.toLowerCase(Locale.ROOT).contains("avc1");
     }
 
+    public boolean isHevc() {
+        if (codecs == null) {
+            return false;
+        }
+        String lower = codecs.toLowerCase(Locale.ROOT);
+        return lower.contains("hev1") || lower.contains("hvc1");
+    }
+
     public boolean isVp9() {
-        return codecs != null && codecs.toLowerCase(Locale.ROOT).contains("vp9");
+        if (codecs == null) {
+            return false;
+        }
+        String lower = codecs.toLowerCase(Locale.ROOT);
+        return lower.contains("vp9") || lower.contains("vp09");
     }
 
     public boolean isAv1() {
@@ -170,6 +199,18 @@ public final class StreamFormat {
 
     public boolean isOpus() {
         return codecs != null && codecs.toLowerCase(Locale.ROOT).contains("opus");
+    }
+
+    public boolean isFlac() {
+        return codecs != null && codecs.toLowerCase(Locale.ROOT).contains("flac");
+    }
+
+    public boolean isDolbyAudio() {
+        if (codecs == null) {
+            return false;
+        }
+        String lower = codecs.toLowerCase(Locale.ROOT);
+        return lower.contains("ec-3") || lower.contains("ac-3");
     }
 
     /**
@@ -231,6 +272,9 @@ public final class StreamFormat {
         if (lower.contains("avc1")) {
             return "H.264";
         }
+        if (lower.contains("hev1") || lower.contains("hvc1")) {
+            return "HEVC";
+        }
         if (lower.contains("av01")) {
             return "AV1";
         }
@@ -242,6 +286,12 @@ public final class StreamFormat {
         }
         if (lower.contains("opus")) {
             return "Opus";
+        }
+        if (lower.contains("flac")) {
+            return "FLAC";
+        }
+        if (lower.contains("ec-3") || lower.contains("ac-3")) {
+            return "Dolby";
         }
         return codecs;
     }
@@ -272,6 +322,8 @@ public final class StreamFormat {
     public static final class Builder {
         private int itag;
         private String url;
+        private final List<String> backupUrls = new ArrayList<String>();
+        private final Map<String, String> requestHeaders = new LinkedHashMap<String, String>();
         private String mimeType = "";
         private String container = "mp4";
         private String codecs = "";
@@ -297,6 +349,35 @@ public final class StreamFormat {
 
         public Builder url(String url) {
             this.url = url;
+            return this;
+        }
+
+        public Builder backupUrls(List<String> urls) {
+            this.backupUrls.clear();
+            if (urls != null) {
+                for (String u : urls) {
+                    if (u != null && !u.trim().isEmpty()) {
+                        this.backupUrls.add(u.trim());
+                    }
+                }
+            }
+            return this;
+        }
+
+        public Builder requestHeader(String name, String value) {
+            if (name != null && !name.trim().isEmpty() && value != null) {
+                this.requestHeaders.put(name.trim(), value);
+            }
+            return this;
+        }
+
+        public Builder requestHeaders(Map<String, String> headers) {
+            this.requestHeaders.clear();
+            if (headers != null) {
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    requestHeader(entry.getKey(), entry.getValue());
+                }
+            }
             return this;
         }
 

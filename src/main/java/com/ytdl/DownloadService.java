@@ -1,5 +1,9 @@
 package com.ytdl;
 
+import com.ytdl.bilibili.BilibiliClient;
+import com.ytdl.bilibili.BilibiliQrLogin;
+import com.ytdl.bilibili.BilibiliSessionStore;
+import com.ytdl.bilibili.BilibiliUrlParser;
 import com.ytdl.cli.FormatTablePrinter;
 import com.ytdl.cli.ProgressBar;
 import com.ytdl.download.ChunkedDownloader;
@@ -17,6 +21,8 @@ import com.ytdl.youtube.StreamFormat;
 import com.ytdl.youtube.UrlParser;
 import com.ytdl.youtube.VideoInfo;
 
+import java.io.BufferedReader;
+import java.io.Console;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -30,10 +36,13 @@ public final class DownloadService {
     private final ProxyConfig proxyConfig;
     private final HttpHelper http;
     private final InnerTubeClient innerTubeClient;
+    private final BilibiliClient bilibiliClient;
     private final ChunkedDownloader downloader;
     private final String ffmpegExecutable;
     private final boolean verbose;
     private final PrintStream out;
+    private final boolean explicitCookiesProvided;
+    private boolean usingCachedBilibiliSession;
 
     public DownloadService(ProxyConfig proxyConfig,
                            String cookiesPath,
@@ -43,10 +52,20 @@ public final class DownloadService {
                            PrintStream out) throws IOException {
         this.proxyConfig = proxyConfig;
         this.http = new HttpHelper(proxyConfig);
-        String cookieHeader = (cookiesPath != null && !cookiesPath.trim().isEmpty())
+        this.explicitCookiesProvided = (cookiesPath != null && !cookiesPath.trim().isEmpty());
+        String youtubeCookieHeader = explicitCookiesProvided
                 ? CookieLoader.loadYouTubeCookieHeader(new File(cookiesPath))
                 : null;
-        this.innerTubeClient = new InnerTubeClient(http, cookieHeader, verbose);
+        String bilibiliCookieHeader;
+        if (explicitCookiesProvided) {
+            bilibiliCookieHeader = CookieLoader.loadBilibiliCookieHeader(new File(cookiesPath));
+            this.usingCachedBilibiliSession = false;
+        } else {
+            bilibiliCookieHeader = BilibiliSessionStore.loadSavedCookieHeader();
+            this.usingCachedBilibiliSession = (bilibiliCookieHeader != null);
+        }
+        this.innerTubeClient = new InnerTubeClient(http, youtubeCookieHeader, verbose);
+        this.bilibiliClient = new BilibiliClient(http, bilibiliCookieHeader, verbose);
         this.downloader = new ChunkedDownloader(http, threads);
         this.ffmpegExecutable = FfmpegMuxer.detectFfmpeg(ffmpegPath);
         this.verbose = verbose;
@@ -62,6 +81,37 @@ public final class DownloadService {
     }
 
     public VideoInfo fetchInfo(String urlOrId) throws IOException {
+        return fetchInfo(urlOrId, null);
+    }
+
+    public VideoInfo fetchInfo(String urlOrId, BufferedReader interactiveReader) throws IOException {
+        if (BilibiliUrlParser.isBilibiliInput(urlOrId)) {
+            BilibiliUrlParser.ParsedTarget target = BilibiliUrlParser.parse(urlOrId);
+            out.println("Fetching Bilibili video metadata (" + target.getDisplayId() + ")...");
+            if (verbose) {
+                out.println("[DEBUG] Proxy  : " + proxyConfig.getSourceDescription());
+                out.println("[DEBUG] FFmpeg : " + (isFfmpegAvailable() ? "available (" + ffmpegExecutable + ")" : "not installed (using pure-Java MP4 muxer)"));
+                if (usingCachedBilibiliSession) {
+                    out.println("[DEBUG] Session: loaded saved Bilibili cookies from " + BilibiliSessionStore.getDefaultCookieFile().getAbsolutePath());
+                }
+            }
+
+            VideoInfo info = bilibiliClient.fetchVideoInfo(urlOrId);
+            if (usingCachedBilibiliSession && bilibiliClient.isSessionExpired()) {
+                BilibiliSessionStore.clearSavedCookies();
+                usingCachedBilibiliSession = false;
+            }
+
+            if (info.getQualityNotice() != null) {
+                out.println("[Notice] " + info.getQualityNotice());
+            }
+
+            if (info.isLoginRecommended() && !explicitCookiesProvided) {
+                info = maybePromptBilibiliQrLogin(urlOrId, info, interactiveReader);
+            }
+            return info;
+        }
+
         String videoId = UrlParser.extractVideoId(urlOrId);
         out.println("Fetching video metadata (ID: " + videoId + ")...");
         if (verbose) {
@@ -69,6 +119,49 @@ public final class DownloadService {
             out.println("[DEBUG] FFmpeg : " + (isFfmpegAvailable() ? "available (" + ffmpegExecutable + ")" : "not installed (using pure-Java MP4 muxer)"));
         }
         return innerTubeClient.fetchVideoInfo(videoId);
+    }
+
+    private VideoInfo maybePromptBilibiliQrLogin(String urlOrId,
+                                                 VideoInfo currentInfo,
+                                                 BufferedReader interactiveReader) throws IOException {
+        Console console = (interactiveReader == null) ? System.console() : null;
+        if (interactiveReader == null && console == null) {
+            out.println("[Tip] Run interactively in a terminal to scan a Bilibili QR code once (login is auto-saved), or pass --cookies <file>.");
+            return currentInfo;
+        }
+
+        out.print("Log in to Bilibili via QR code now to unlock higher quality? [y/N]: ");
+        out.flush();
+
+        String answer;
+        try {
+            answer = (interactiveReader != null) ? interactiveReader.readLine() : console.readLine();
+        } catch (IOException e) {
+            return currentInfo;
+        }
+        if (answer == null) {
+            return currentInfo;
+        }
+        String trimmed = answer.trim().toLowerCase(Locale.ROOT);
+        if (!"y".equals(trimmed) && !"yes".equals(trimmed)) {
+            return currentInfo;
+        }
+
+        try {
+            String newCookieHeader = new BilibiliQrLogin(http, out).loginAndSave();
+            bilibiliClient.updateCookieHeader(newCookieHeader);
+            usingCachedBilibiliSession = true;
+            out.println("Refreshing Bilibili streams with your logged-in account...");
+            VideoInfo refreshed = bilibiliClient.fetchVideoInfo(urlOrId);
+            if (refreshed.getQualityNotice() != null) {
+                out.println("[Notice] " + refreshed.getQualityNotice());
+            }
+            return refreshed;
+        } catch (IOException e) {
+            out.println("[Warning] Bilibili QR login did not complete (" + e.getMessage()
+                    + "). Continuing with currently available quality.");
+            return currentInfo;
+        }
     }
 
     /**

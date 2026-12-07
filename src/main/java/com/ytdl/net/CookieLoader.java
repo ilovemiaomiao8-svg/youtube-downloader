@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Loads optional Netscape cookies.txt files for YouTube requests.
+ * Loads optional Netscape cookies.txt files for YouTube and Bilibili requests.
  */
 public final class CookieLoader {
 
@@ -23,6 +23,18 @@ public final class CookieLoader {
      * or null if no matching cookies are found.
      */
     public static String loadYouTubeCookieHeader(File cookieFile) throws IOException {
+        return loadCookieHeaderForDomains(cookieFile, new String[]{"youtube.com"});
+    }
+
+    /**
+     * Parses a Netscape cookies.txt file and returns a Cookie header string for bilibili.com,
+     * or null if no matching cookies are found.
+     */
+    public static String loadBilibiliCookieHeader(File cookieFile) throws IOException {
+        return loadCookieHeaderForDomains(cookieFile, new String[]{"bilibili.com", "bilivideo.com"});
+    }
+
+    private static String loadCookieHeaderForDomains(File cookieFile, String[] allowedRootDomains) throws IOException {
         if (cookieFile == null) {
             return null;
         }
@@ -54,7 +66,7 @@ public final class CookieLoader {
                     continue;
                 }
                 String domain = parts[0].trim().toLowerCase(Locale.ROOT);
-                if (!matchesYouTubeDomain(domain)) {
+                if (!matchesAnyDomain(domain, allowedRootDomains)) {
                     continue;
                 }
                 long expiry = 0L;
@@ -90,10 +102,15 @@ public final class CookieLoader {
         return sb.toString();
     }
 
-    private static boolean matchesYouTubeDomain(String domain) {
+    private static boolean matchesAnyDomain(String domain, String[] allowedRootDomains) {
         if (domain.startsWith(".")) {
             domain = domain.substring(1);
         }
-        return "youtube.com".equals(domain) || domain.endsWith(".youtube.com");
+        for (String root : allowedRootDomains) {
+            if (root.equals(domain) || domain.endsWith("." + root)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -18,6 +18,8 @@ public final class VideoInfo {
     private final boolean liveStream;
     private final String clientUsed;
     private final List<StreamFormat> formats;
+    private final String qualityNotice;
+    private final boolean loginRecommended;
 
     public VideoInfo(String videoId,
                      String title,
@@ -28,6 +30,20 @@ public final class VideoInfo {
                      boolean liveStream,
                      String clientUsed,
                      List<StreamFormat> formats) {
+        this(videoId, title, author, channelId, lengthSeconds, viewCount, liveStream, clientUsed, formats, null, false);
+    }
+
+    public VideoInfo(String videoId,
+                     String title,
+                     String author,
+                     String channelId,
+                     long lengthSeconds,
+                     long viewCount,
+                     boolean liveStream,
+                     String clientUsed,
+                     List<StreamFormat> formats,
+                     String qualityNotice,
+                     boolean loginRecommended) {
         this.videoId = videoId;
         this.title = title != null ? title : videoId;
         this.author = author != null ? author : "Unknown";
@@ -37,6 +53,8 @@ public final class VideoInfo {
         this.liveStream = liveStream;
         this.clientUsed = clientUsed != null ? clientUsed : "";
         this.formats = Collections.unmodifiableList(new ArrayList<StreamFormat>(formats));
+        this.qualityNotice = qualityNotice;
+        this.loginRecommended = loginRecommended;
     }
 
     public String getVideoId() {
@@ -73,6 +91,14 @@ public final class VideoInfo {
 
     public List<StreamFormat> getFormats() {
         return formats;
+    }
+
+    public String getQualityNotice() {
+        return qualityNotice;
+    }
+
+    public boolean isLoginRecommended() {
+        return loginRecommended;
     }
 
     public List<StreamFormat> getProgressiveFormats() {

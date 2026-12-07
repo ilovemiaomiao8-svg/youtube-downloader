@@ -7,6 +7,9 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -62,10 +65,62 @@ public final class HttpHelper {
                     ? conn.getInputStream()
                     : conn.getErrorStream();
             String body = readStreamAsUtf8(rawStream, conn.getContentEncoding());
-            return new HttpResponse(status, body);
+            return new HttpResponse(status, body, extractSetCookies(conn));
         } finally {
             conn.disconnect();
         }
+    }
+
+    /**
+     * Executes an HTTP GET request (following redirects) and returns the UTF-8 response body.
+     */
+    public HttpResponse get(String urlStr, Map<String, String> headers) throws IOException {
+        Map<String, String> reqHeaders = new java.util.LinkedHashMap<String, String>();
+        if (headers != null) {
+            reqHeaders.putAll(headers);
+        }
+        if (!reqHeaders.containsKey("Accept-Encoding")) {
+            reqHeaders.put("Accept-Encoding", "gzip");
+        }
+        HttpURLConnection conn = openGet(urlStr, reqHeaders);
+        try {
+            int status = conn.getResponseCode();
+            InputStream rawStream = (status >= 200 && status < 400)
+                    ? conn.getInputStream()
+                    : conn.getErrorStream();
+            String body = readStreamAsUtf8(rawStream, conn.getContentEncoding());
+            return new HttpResponse(status, body, extractSetCookies(conn));
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /**
+     * Resolves HTTP/HTTPS redirects (e.g. short links like b23.tv) and returns the final URL
+     * without downloading the destination response body.
+     */
+    public String resolveFinalUrl(String urlStr, Map<String, String> headers) throws IOException {
+        String currentUrl = urlStr;
+        for (int redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
+            HttpURLConnection conn = openBaseConnection(currentUrl, "GET", headers);
+            conn.setInstanceFollowRedirects(false);
+            try {
+                int status = conn.getResponseCode();
+                if (isRedirect(status)) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) {
+                        return currentUrl;
+                    }
+                    URL resolved = new URL(new URL(currentUrl), location);
+                    currentUrl = resolved.toString();
+                    continue;
+                }
+                return currentUrl;
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw new IOException("Too many redirects (" + MAX_REDIRECTS + "): " + urlStr);
     }
 
     /**
@@ -199,13 +254,39 @@ public final class HttpHelper {
         }
     }
 
+    private static List<String> extractSetCookies(HttpURLConnection conn) {
+        List<String> result = new ArrayList<String>();
+        Map<String, List<String>> headerFields = conn.getHeaderFields();
+        if (headerFields == null) {
+            return result;
+        }
+        for (Map.Entry<String, List<String>> entry : headerFields.entrySet()) {
+            if ("Set-Cookie".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) {
+                for (String v : entry.getValue()) {
+                    if (v != null && !v.trim().isEmpty()) {
+                        result.add(v.trim());
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
     public static final class HttpResponse {
         private final int statusCode;
         private final String body;
+        private final List<String> setCookies;
 
         public HttpResponse(int statusCode, String body) {
+            this(statusCode, body, Collections.<String>emptyList());
+        }
+
+        public HttpResponse(int statusCode, String body, List<String> setCookies) {
             this.statusCode = statusCode;
             this.body = body;
+            this.setCookies = setCookies != null
+                    ? Collections.unmodifiableList(new ArrayList<String>(setCookies))
+                    : Collections.<String>emptyList();
         }
 
         public int getStatusCode() {
@@ -214,6 +295,10 @@ public final class HttpHelper {
 
         public String getBody() {
             return body;
+        }
+
+        public List<String> getSetCookies() {
+            return setCookies;
         }
     }
 }

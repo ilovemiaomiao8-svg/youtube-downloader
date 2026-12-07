@@ -52,7 +52,8 @@ public final class ChunkedDownloader {
     }
 
     /**
-     * Downloads the given YouTube stream into outputFile via a temporary .part file.
+     * Downloads the given media stream into outputFile via a temporary .part file.
+     * Supports extra stream headers (e.g. Referer/Origin for Bilibili CDN) and backup URL failover.
      */
     public void download(StreamFormat format, File outputFile, String label, ProgressListener listener)
             throws IOException {
@@ -60,6 +61,8 @@ public final class ChunkedDownloader {
                 format.getUrl(),
                 format.getContentLength(),
                 format.getClientUserAgent(),
+                format.getRequestHeaders(),
+                format.getBackupUrls(),
                 outputFile,
                 label,
                 listener
@@ -75,6 +78,59 @@ public final class ChunkedDownloader {
                             File outputFile,
                             String label,
                             ProgressListener listener) throws IOException {
+        downloadUrl(url, knownContentLength, userAgent, null, null, outputFile, label, listener);
+    }
+
+    /**
+     * Downloads an arbitrary media URL with optional custom headers and backup fallback URLs.
+     */
+    public void downloadUrl(String url,
+                            long knownContentLength,
+                            String userAgent,
+                            Map<String, String> extraHeaders,
+                            List<String> backupUrls,
+                            File outputFile,
+                            String label,
+                            ProgressListener listener) throws IOException {
+        List<String> candidates = new ArrayList<String>();
+        if (url != null && !url.trim().isEmpty()) {
+            candidates.add(url.trim());
+        }
+        if (backupUrls != null) {
+            for (String backup : backupUrls) {
+                if (backup != null && !backup.trim().isEmpty() && !candidates.contains(backup.trim())) {
+                    candidates.add(backup.trim());
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new IOException("No stream URL available to download");
+        }
+
+        IOException lastError = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            String candidateUrl = candidates.get(i);
+            try {
+                downloadSingleCandidate(candidateUrl, knownContentLength, userAgent, extraHeaders,
+                        outputFile, label, listener);
+                return;
+            } catch (IOException e) {
+                lastError = e;
+                if (Thread.currentThread().isInterrupted()) {
+                    throw e;
+                }
+            }
+        }
+        throw lastError;
+    }
+
+    private void downloadSingleCandidate(String url,
+                                         long knownContentLength,
+                                         String userAgent,
+                                         Map<String, String> extraHeaders,
+                                         File outputFile,
+                                         String label,
+                                         ProgressListener listener) throws IOException {
         ProgressListener cb = listener != null ? listener : ProgressListener.NOOP;
         File parent = outputFile.getAbsoluteFile().getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
@@ -84,6 +140,13 @@ public final class ChunkedDownloader {
         Map<String, String> baseHeaders = new LinkedHashMap<String, String>();
         if (userAgent != null && !userAgent.isEmpty()) {
             baseHeaders.put("User-Agent", userAgent);
+        }
+        if (extraHeaders != null) {
+            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    baseHeaders.put(entry.getKey(), entry.getValue());
+                }
+            }
         }
         baseHeaders.put("Accept", "*/*");
         baseHeaders.put("Accept-Encoding", "identity");

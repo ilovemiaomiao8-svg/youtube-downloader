@@ -42,7 +42,9 @@ public final class FormatSelector {
         }
 
         public static DownloadPlan muxed(StreamFormat video, StreamFormat audio, boolean requiresFfmpeg, String note) {
-            String ext = requiresFfmpeg && (!video.isMp4Container() || !audio.isMp4Container()) ? "mkv" : "mp4";
+            boolean useMkv = requiresFfmpeg
+                    && (!video.isMp4Container() || !audio.isMp4Container() || audio.isFlac());
+            String ext = useMkv ? "mkv" : "mp4";
             return new DownloadPlan(video, audio, requiresFfmpeg, ext, note);
         }
 
@@ -297,6 +299,9 @@ public final class FormatSelector {
 
     private static int videoCodecRank(StreamFormat f) {
         if (f.isH264()) {
+            return 4;
+        }
+        if (f.isHevc()) {
             return 3;
         }
         if (f.isVp9()) {
