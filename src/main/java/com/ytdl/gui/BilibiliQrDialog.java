@@ -22,7 +22,7 @@ import java.awt.image.BufferedImage;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Modal dialog displaying an in-app Bilibili QR code for effortless high-quality login.
+ * Dark-themed modal dialog rendering an in-app Bilibili QR code for high-quality login.
  */
 public final class BilibiliQrDialog extends JDialog {
 
@@ -41,24 +41,32 @@ public final class BilibiliQrDialog extends JDialog {
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setResizable(false);
 
-        JPanel root = new JPanel(new BorderLayout(0, 14));
-        root.setBackground(Color.WHITE);
-        root.setBorder(BorderFactory.createEmptyBorder(20, 24, 18, 24));
+        JPanel root = new JPanel(new BorderLayout(0, 16));
+        root.setBackground(Theme.BG_CANVAS);
+        root.setBorder(BorderFactory.createEmptyBorder(22, 26, 20, 26));
 
         JLabel title = new JLabel("使用哔哩哔哩 App 扫码登录", SwingConstants.CENTER);
         title.setFont(Theme.FONT_SECTION);
         title.setForeground(Theme.TEXT_PRIMARY);
         root.add(title, BorderLayout.NORTH);
 
-        JPanel center = new JPanel(new BorderLayout(0, 10));
+        JPanel center = new JPanel(new BorderLayout(0, 12));
         center.setOpaque(false);
 
+        // White rounded backing so QR code scans instantly on dark UI
+        Theme.RoundedCardPanel qrFrame = new Theme.RoundedCardPanel(14);
+        qrFrame.setBackground(Color.WHITE);
+        qrFrame.setBorderColor(Theme.BORDER_DEFAULT);
+        qrFrame.setLayout(new BorderLayout());
+        qrFrame.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
         qrImageLabel = new JLabel("正在生成二维码...", SwingConstants.CENTER);
-        qrImageLabel.setPreferredSize(new Dimension(240, 240));
-        qrImageLabel.setFont(Theme.FONT_BODY);
+        qrImageLabel.setPreferredSize(new Dimension(224, 224));
+        qrImageLabel.setFont(Theme.FONT_SMALL);
         qrImageLabel.setForeground(Theme.TEXT_MUTED);
-        qrImageLabel.setBorder(BorderFactory.createLineBorder(Theme.BORDER_COLOR, 1, true));
-        center.add(qrImageLabel, BorderLayout.CENTER);
+        qrFrame.add(qrImageLabel, BorderLayout.CENTER);
+
+        center.add(qrFrame, BorderLayout.CENTER);
 
         statusLabel = new JLabel("正在连接 Bilibili 登录服务...", SwingConstants.CENTER);
         statusLabel.setFont(Theme.FONT_SMALL);
@@ -72,7 +80,7 @@ public final class BilibiliQrDialog extends JDialog {
 
         refreshBtn = Theme.ModernButton.secondary("刷新二维码");
         refreshBtn.addActionListener(e -> startLoginFlow());
-        Theme.ModernButton cancelBtn = Theme.ModernButton.secondary("取消");
+        Theme.ModernButton cancelBtn = Theme.ModernButton.ghost("取消");
         cancelBtn.addActionListener(e -> {
             cancelled.set(true);
             dispose();
@@ -120,7 +128,7 @@ public final class BilibiliQrDialog extends JDialog {
                 service.loginBilibiliForGui(new BilibiliQrLogin.GuiQrCallback() {
                     @Override
                     public void onQrReady(BufferedImage qrImage, String loginUrl) {
-                        Image scaled = qrImage.getScaledInstance(224, 224, Image.SCALE_SMOOTH);
+                        Image scaled = qrImage.getScaledInstance(220, 220, Image.SCALE_SMOOTH);
                         SwingUtilities.invokeLater(() -> {
                             qrImageLabel.setText(null);
                             qrImageLabel.setIcon(new ImageIcon(scaled));
@@ -131,7 +139,7 @@ public final class BilibiliQrDialog extends JDialog {
                     @Override
                     public void onStatusChange(String statusMessage) {
                         SwingUtilities.invokeLater(() -> {
-                            statusLabel.setForeground(Theme.ACCENT_BLUE);
+                            statusLabel.setForeground(Theme.PILL_BLUE_FG);
                             statusLabel.setText(statusMessage);
                         });
                     }
@@ -146,7 +154,7 @@ public final class BilibiliQrDialog extends JDialog {
             } catch (Exception ex) {
                 if (!cancelled.get()) {
                     SwingUtilities.invokeLater(() -> {
-                        statusLabel.setForeground(Theme.ACCENT_RED);
+                        statusLabel.setForeground(Theme.PILL_RED_FG);
                         statusLabel.setText(ex.getMessage() != null ? ex.getMessage() : "扫码登录失败");
                         refreshBtn.setEnabled(true);
                     });

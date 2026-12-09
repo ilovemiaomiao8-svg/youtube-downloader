@@ -7,16 +7,18 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Insets;
 import java.io.File;
 
 /**
- * Reusable, zero-flicker task card rendering real-time download progress, speed, ETA,
- * resumable checkpoint badge, and pause/resume/open/delete controls.
+ * Antigravity-styled dark task card with crisp typography, thin glowing progress bar,
+ * real-time speed/ETA readout, resumable badge, and unobtrusive controls.
  */
 public final class TaskCardPanel extends Theme.RoundedCardPanel {
 
@@ -29,13 +31,14 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
     }
 
     private final DownloadTask task;
-    private final Theme.PillBadge platformBadge;
     private final JLabel titleLabel;
     private final Theme.PillBadge formatBadge;
     private final Theme.PillBadge resumeBadge;
-    private final Theme.PillBadge statusBadge;
 
     private final Theme.SmoothProgressBar progressBar;
+    private final JLabel percentLabel;
+
+    private final JLabel statusDotLabel;
     private final JLabel metricsLabel;
 
     private final Theme.ModernButton primaryActionBtn;
@@ -45,66 +48,50 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
     public TaskCardPanel(DownloadTask task, ActionHandler handler) {
         super(12);
         this.task = task;
+        enableHoverBorder(Theme.BORDER_HOVER);
 
-        setLayout(new BorderLayout(0, 8));
-        setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-        setMaximumSize(new Dimension(Integer.MAX_VALUE, 126));
+        setLayout(new BorderLayout(0, 10));
+        setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 16));
+        setMaximumSize(new Dimension(Integer.MAX_VALUE, 114));
 
-        // Top row: Platform + Title (left) | Format + Resume + Status badges (right)
-        JPanel topRow = new JPanel(new BorderLayout(10, 0));
+        // ------------------------------------------------------------------
+        // Top row: Platform + Title + Badges (left) | Action Buttons (right)
+        // ------------------------------------------------------------------
+        JPanel topRow = new JPanel(new BorderLayout(12, 0));
         topRow.setOpaque(false);
 
-        JPanel leftTitle = new JPanel();
-        leftTitle.setLayout(new BoxLayout(leftTitle, BoxLayout.X_AXIS));
-        leftTitle.setOpaque(false);
+        JPanel titleCluster = new JPanel();
+        titleCluster.setLayout(new BoxLayout(titleCluster, BoxLayout.X_AXIS));
+        titleCluster.setOpaque(false);
 
         boolean isBili = "Bilibili".equalsIgnoreCase(task.getPlatform());
-        platformBadge = new Theme.PillBadge(
-                isBili ? "Bilibili" : "YouTube",
-                isBili ? new Color(0xFD, 0xF2, 0xF8) : Theme.SOFT_RED_BG,
-                isBili ? Theme.ACCENT_PINK : Theme.ACCENT_RED
+        Theme.PillBadge platformBadge = new Theme.PillBadge(
+                isBili ? "B站" : "YouTube",
+                isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG,
+                isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG
         );
+
         titleLabel = new JLabel(task.getTitle());
         titleLabel.setFont(Theme.FONT_BODY_BOLD);
         titleLabel.setForeground(Theme.TEXT_PRIMARY);
 
-        leftTitle.add(platformBadge);
-        leftTitle.add(Box.createHorizontalStrut(8));
-        leftTitle.add(titleLabel);
-
-        JPanel rightBadges = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        rightBadges.setOpaque(false);
-
-        formatBadge = new Theme.PillBadge(task.getFormatSummary(), Theme.SOFT_SLATE_BG, Theme.TEXT_SECONDARY);
-        resumeBadge = new Theme.PillBadge("断点续传", Theme.SOFT_AMBER_BG, new Color(0xB4, 0x53, 0x09));
+        formatBadge = new Theme.PillBadge(task.getFormatSummary(), Theme.PILL_SLATE_BG, Theme.TEXT_SECONDARY);
+        resumeBadge = new Theme.PillBadge("断点续传", Theme.PILL_AMBER_BG, Theme.PILL_AMBER_FG);
         resumeBadge.setVisible(false);
-        statusBadge = new Theme.PillBadge(task.getStatus().getDisplayName(), Theme.SOFT_BLUE_BG, Theme.ACCENT_BLUE);
 
-        rightBadges.add(formatBadge);
-        rightBadges.add(resumeBadge);
-        rightBadges.add(statusBadge);
-
-        topRow.add(leftTitle, BorderLayout.CENTER);
-        topRow.add(rightBadges, BorderLayout.EAST);
-        add(topRow, BorderLayout.NORTH);
-
-        // Middle row: Smooth custom progress bar
-        progressBar = new Theme.SmoothProgressBar();
-        add(progressBar, BorderLayout.CENTER);
-
-        // Bottom row: Real-time metrics (left) + Action buttons (right)
-        JPanel bottomRow = new JPanel(new BorderLayout(10, 0));
-        bottomRow.setOpaque(false);
-
-        metricsLabel = new JLabel();
-        metricsLabel.setFont(Theme.FONT_SMALL);
-        metricsLabel.setForeground(Theme.TEXT_SECONDARY);
+        titleCluster.add(platformBadge);
+        titleCluster.add(Box.createHorizontalStrut(8));
+        titleCluster.add(titleLabel);
+        titleCluster.add(Box.createHorizontalStrut(10));
+        titleCluster.add(formatBadge);
+        titleCluster.add(Box.createHorizontalStrut(6));
+        titleCluster.add(resumeBadge);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         actions.setOpaque(false);
 
         primaryActionBtn = Theme.ModernButton.secondary("暂停");
-        primaryActionBtn.setFont(Theme.FONT_SMALL_BOLD);
+        primaryActionBtn.setMargin(new Insets(4, 10, 4, 10));
         primaryActionBtn.addActionListener(e -> {
             if (task.canPause()) {
                 handler.onPause(task);
@@ -114,20 +101,63 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         });
 
         openFolderBtn = Theme.ModernButton.secondary("打开目录");
-        openFolderBtn.setFont(Theme.FONT_SMALL_BOLD);
+        openFolderBtn.setIcon(Icons.folder(13, Theme.TEXT_SECONDARY));
+        openFolderBtn.setIconTextGap(6);
+        openFolderBtn.setMargin(new Insets(4, 10, 4, 10));
         openFolderBtn.addActionListener(e -> openOutputDirectory());
 
-        removeBtn = Theme.ModernButton.dangerGhost("删除");
-        removeBtn.setFont(Theme.FONT_SMALL_BOLD);
+        removeBtn = Theme.ModernButton.dangerGhost("");
+        removeBtn.setIcon(Icons.close(13, Theme.TEXT_MUTED));
+        removeBtn.setToolTipText("移除任务");
+        removeBtn.setMargin(new Insets(4, 7, 4, 7));
         removeBtn.addActionListener(e -> handler.onRemove(task));
 
         actions.add(primaryActionBtn);
         actions.add(openFolderBtn);
         actions.add(removeBtn);
 
-        bottomRow.add(metricsLabel, BorderLayout.CENTER);
-        bottomRow.add(actions, BorderLayout.EAST);
-        add(bottomRow, BorderLayout.SOUTH);
+        topRow.add(titleCluster, BorderLayout.CENTER);
+        topRow.add(actions, BorderLayout.EAST);
+        add(topRow, BorderLayout.NORTH);
+
+        // ------------------------------------------------------------------
+        // Middle row: Thin glowing progress track + crisp tabular percent
+        // ------------------------------------------------------------------
+        JPanel progressRow = new JPanel(new BorderLayout(12, 0));
+        progressRow.setOpaque(false);
+
+        progressBar = new Theme.SmoothProgressBar();
+        JPanel barAlign = new JPanel(new BorderLayout());
+        barAlign.setOpaque(false);
+        barAlign.setBorder(BorderFactory.createEmptyBorder(5, 0, 5, 0));
+        barAlign.add(progressBar, BorderLayout.CENTER);
+
+        percentLabel = new JLabel("0%", SwingConstants.RIGHT);
+        percentLabel.setFont(Theme.FONT_MONO);
+        percentLabel.setForeground(Theme.TEXT_PRIMARY);
+        percentLabel.setPreferredSize(new Dimension(46, 18));
+
+        progressRow.add(barAlign, BorderLayout.CENTER);
+        progressRow.add(percentLabel, BorderLayout.EAST);
+        add(progressRow, BorderLayout.CENTER);
+
+        // ------------------------------------------------------------------
+        // Bottom row: Status dot + Stage · Size · Speed · ETA
+        // ------------------------------------------------------------------
+        JPanel metaRow = new JPanel(new BorderLayout(8, 0));
+        metaRow.setOpaque(false);
+
+        statusDotLabel = new JLabel();
+        statusDotLabel.setFont(Theme.FONT_SMALL_BOLD);
+        statusDotLabel.setIconTextGap(6);
+
+        metricsLabel = new JLabel();
+        metricsLabel.setFont(Theme.FONT_SMALL);
+        metricsLabel.setForeground(Theme.TEXT_SECONDARY);
+
+        metaRow.add(statusDotLabel, BorderLayout.WEST);
+        metaRow.add(metricsLabel, BorderLayout.CENTER);
+        add(metaRow, BorderLayout.SOUTH);
 
         updateFromTask();
     }
@@ -136,87 +166,96 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         return task;
     }
 
-    /**
-     * Updates all visual indicators in-place on the Swing EDT without rebuilding components.
-     */
     public void updateFromTask() {
-        titleLabel.setText(truncate(task.getTitle(), 72));
+        titleLabel.setText(truncate(task.getTitle(), 52));
         titleLabel.setToolTipText(task.getTitle());
 
         String fmt = task.getFormatSummary();
         if (fmt != null && !fmt.isEmpty()) {
-            formatBadge.setText(truncate(fmt, 30));
+            formatBadge.setText(truncate(fmt, 26));
             formatBadge.setToolTipText(fmt);
+            formatBadge.setVisible(true);
+        } else {
+            formatBadge.setVisible(false);
         }
 
         DownloadTask.Status status = task.getStatus();
         resumeBadge.setVisible(task.isResumed() && status != DownloadTask.Status.COMPLETED);
 
-        updateStatusStyle(status);
-        updateProgressBar(status);
-        updateMetricsText(status);
+        updateStatusAndBar(status);
+        updateMetrics(status);
         updateButtons(status);
     }
 
-    private void updateStatusStyle(DownloadTask.Status status) {
+    private void updateStatusAndBar(DownloadTask.Status status) {
+        double frac = task.getProgressFraction();
+        String pctText = frac >= 0 ? (task.getProgressPercent() + "%") : "--%";
+
         switch (status) {
             case DOWNLOADING:
-                statusBadge.updateBadge("下载中", Theme.SOFT_BLUE_BG, Theme.ACCENT_BLUE);
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_BLUE));
+                statusDotLabel.setForeground(Theme.PILL_BLUE_FG);
+                statusDotLabel.setText("下载中");
+                progressBar.setState(frac, Theme.ACCENT_BLUE, Theme.ACCENT_VIOLET);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.TEXT_PRIMARY);
                 break;
             case MUXING:
-                statusBadge.updateBadge("合并中", new Color(0xEE, 0xF2, 0xFF), Theme.ACCENT_INDIGO);
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_VIOLET));
+                statusDotLabel.setForeground(Theme.PILL_VIOLET_FG);
+                statusDotLabel.setText("合并中");
+                progressBar.setState(1.0, Theme.ACCENT_VIOLET, Theme.ACCENT_CYAN);
+                percentLabel.setText("99%");
+                percentLabel.setForeground(Theme.PILL_VIOLET_FG);
                 break;
             case PARSING:
-                statusBadge.updateBadge("解析中", Theme.SOFT_BLUE_BG, Theme.ACCENT_BLUE);
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
+                statusDotLabel.setForeground(Theme.ACCENT_CYAN);
+                statusDotLabel.setText("解析中");
+                progressBar.setState(0.12, Theme.ACCENT_CYAN, Theme.ACCENT_BLUE);
+                percentLabel.setText("...");
+                percentLabel.setForeground(Theme.TEXT_SECONDARY);
                 break;
             case QUEUED:
-                statusBadge.updateBadge("等待中", Theme.SOFT_SLATE_BG, Theme.TEXT_SECONDARY);
+                statusDotLabel.setIcon(Icons.dot(8, Theme.TEXT_MUTED));
+                statusDotLabel.setForeground(Theme.TEXT_SECONDARY);
+                statusDotLabel.setText("排队中");
+                progressBar.setState(Math.max(0.0, frac), Theme.TEXT_MUTED, Theme.BORDER_HOVER);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.TEXT_MUTED);
                 break;
             case PAUSED:
-                statusBadge.updateBadge("已暂停", Theme.SOFT_AMBER_BG, new Color(0xB4, 0x53, 0x09));
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_AMBER));
+                statusDotLabel.setForeground(Theme.PILL_AMBER_FG);
+                statusDotLabel.setText("已暂停");
+                progressBar.setState(Math.max(0.0, frac), Theme.ACCENT_AMBER, new Color(0xD9, 0x77, 0x06));
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.PILL_AMBER_FG);
                 break;
             case COMPLETED:
-                statusBadge.updateBadge("已完成", Theme.SOFT_GREEN_BG, new Color(0x04, 0x78, 0x57));
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_GREEN));
+                statusDotLabel.setForeground(Theme.PILL_GREEN_FG);
+                statusDotLabel.setText("已完成");
+                progressBar.setState(1.0, Theme.ACCENT_GREEN, new Color(0x34, 0xD3, 0x99));
+                percentLabel.setText("100%");
+                percentLabel.setForeground(Theme.PILL_GREEN_FG);
                 break;
             case FAILED:
-                statusBadge.updateBadge("失败", Theme.SOFT_RED_BG, Theme.ACCENT_RED);
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_RED));
+                statusDotLabel.setForeground(Theme.PILL_RED_FG);
+                statusDotLabel.setText("失败");
+                progressBar.setState(Math.max(0.0, frac), Theme.ACCENT_RED, new Color(0xE1, 0x1D, 0x48));
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.PILL_RED_FG);
                 break;
         }
     }
 
-    private void updateProgressBar(DownloadTask.Status status) {
-        double frac = task.getProgressFraction();
-        String pctText = frac >= 0 ? (task.getProgressPercent() + "%") : "...";
-
-        switch (status) {
-            case COMPLETED:
-                progressBar.setState(1.0, Theme.ACCENT_GREEN, new Color(0x34, 0xD3, 0x99), "100%");
-                break;
-            case PAUSED:
-                progressBar.setState(Math.max(0.0, frac), Theme.ACCENT_AMBER, new Color(0xFB, 0xBF, 0x24),
-                        frac >= 0 ? (pctText + " (已暂停)") : "已暂停");
-                break;
-            case FAILED:
-                progressBar.setState(Math.max(0.0, frac), Theme.ACCENT_RED, new Color(0xF8, 0x71, 0x71),
-                        frac >= 0 ? (pctText + " (已中断)") : "失败");
-                break;
-            case MUXING:
-                progressBar.setState(1.0, Theme.ACCENT_INDIGO, new Color(0x81, 0x8C, 0xF8), "正在合并音视频...");
-                break;
-            case PARSING:
-                progressBar.setState(0.08, Theme.ACCENT_BLUE, new Color(0x60, 0xA5, 0xFA), "正在解析...");
-                break;
-            default:
-                progressBar.setState(frac, Theme.ACCENT_BLUE, new Color(0x3B, 0x82, 0xF6), pctText);
-                break;
-        }
-    }
-
-    private void updateMetricsText(DownloadTask.Status status) {
+    private void updateMetrics(DownloadTask.Status status) {
         if (status == DownloadTask.Status.FAILED) {
             String err = task.getErrorMessage() != null ? task.getErrorMessage() : "未知错误";
-            metricsLabel.setForeground(Theme.ACCENT_RED);
-            metricsLabel.setText("错误: " + truncate(err, 90));
+            metricsLabel.setForeground(Theme.PILL_RED_FG);
+            metricsLabel.setText("·  " + truncate(err, 90));
             metricsLabel.setToolTipText(err);
             return;
         }
@@ -224,31 +263,26 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         metricsLabel.setForeground(Theme.TEXT_SECONDARY);
         StringBuilder sb = new StringBuilder();
         if (task.getStageLabel() != null && !task.getStageLabel().isEmpty()) {
-            sb.append(task.getStageLabel());
+            sb.append("·  ").append(task.getStageLabel());
         }
 
         long dl = task.getDownloadedBytes();
         long total = task.getTotalBytes();
         if (total > 0) {
-            if (sb.length() > 0) {
-                sb.append("   |   ");
-            }
-            sb.append(FormatUtils.formatBytes(dl)).append(" / ").append(FormatUtils.formatBytes(total));
+            sb.append("   ·   ").append(FormatUtils.formatBytes(dl)).append(" / ").append(FormatUtils.formatBytes(total));
         } else if (dl > 0) {
-            if (sb.length() > 0) {
-                sb.append("   |   ");
-            }
-            sb.append(FormatUtils.formatBytes(dl));
+            sb.append("   ·   ").append(FormatUtils.formatBytes(dl));
         }
 
         if (status == DownloadTask.Status.DOWNLOADING) {
-            sb.append("   |   速度: ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
+            sb.append("   ·   ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
             if (task.getEtaSeconds() >= 0) {
-                sb.append("   |   剩余: ").append(FormatUtils.formatDuration(task.getEtaSeconds()));
+                sb.append("   ·   剩余 ").append(FormatUtils.formatDuration(task.getEtaSeconds()));
             }
         }
-        metricsLabel.setText(sb.toString());
-        metricsLabel.setToolTipText(sb.toString());
+        String text = sb.toString();
+        metricsLabel.setText(text);
+        metricsLabel.setToolTipText(text);
     }
 
     private void updateButtons(DownloadTask.Status status) {
@@ -257,12 +291,15 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
             openFolderBtn.setVisible(true);
         } else if (task.canPause()) {
             primaryActionBtn.setVisible(true);
+            primaryActionBtn.setIcon(Icons.pause(12, Theme.TEXT_PRIMARY));
             primaryActionBtn.setText("暂停");
-            primaryActionBtn.setPalette(Color.WHITE, Theme.SOFT_SLATE_BG, Theme.TEXT_PRIMARY, Theme.BORDER_COLOR);
+            primaryActionBtn.setPalette(Theme.BG_ELEVATED, new Color(0x27, 0x2F, 0x3E),
+                    Theme.TEXT_PRIMARY, Theme.BORDER_DEFAULT);
             openFolderBtn.setVisible(false);
         } else if (task.canResume()) {
             primaryActionBtn.setVisible(true);
-            primaryActionBtn.setText(status == DownloadTask.Status.FAILED ? "重试续传" : "继续下载");
+            primaryActionBtn.setIcon(Icons.play(12, Color.WHITE));
+            primaryActionBtn.setText(status == DownloadTask.Status.FAILED ? "重试续传" : "继续");
             primaryActionBtn.setPalette(Theme.ACCENT_BLUE, Theme.ACCENT_BLUE_HOVER, Color.WHITE, null);
             openFolderBtn.setVisible(false);
         } else {

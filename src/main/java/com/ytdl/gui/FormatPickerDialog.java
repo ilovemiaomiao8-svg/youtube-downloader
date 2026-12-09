@@ -12,17 +12,19 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Frame;
 import java.util.List;
 
 /**
- * Interactive format picker allowing users to inspect all streams and select
- * either a single stream (itag) or a custom Video + Audio pair (videoItag+audioItag).
+ * Dark-themed interactive format picker allowing selection of a single stream
+ * or a custom Video + Audio mux pair.
  */
 public final class FormatPickerDialog extends JDialog {
 
@@ -31,21 +33,22 @@ public final class FormatPickerDialog extends JDialog {
     private String selectedFormatSpec;
 
     public FormatPickerDialog(Frame owner, VideoInfo info, boolean ffmpegAvailable) {
-        super(owner, "选择视频/音频流格式 - " + info.getTitle(), true);
+        super(owner, "自选音视频流格式 · " + info.getTitle(), true);
         this.formats = info.getFormats();
 
-        JPanel root = new JPanel(new BorderLayout(0, 12));
+        JPanel root = new JPanel(new BorderLayout(0, 14));
         root.setBackground(Theme.BG_CANVAS);
-        root.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+        root.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
 
         JLabel tip = new JLabel(
-                "<html>提示：点击选中 <b>1 行</b> 下载单流；按住 <b>Ctrl</b> 选中 <b>1 个视频流 + 1 个音频流</b> 自动合并。当前合并引擎："
-                        + (ffmpegAvailable ? "<b>Pure-Java + FFmpeg</b>" : "<b>Pure-Java (支持 H.264 + AAC)</b>") + "</html>");
+                "<html><span style='color:#94A3B8;'>单击选中 <b style='color:#F1F5F9;'>1 行</b> 下载单流；按住 "
+                        + "<b style='color:#F1F5F9;'>Ctrl</b> 选中 <b style='color:#F1F5F9;'>1 个视频流 + 1 个音频流</b> 自动合并。当前引擎：</span>"
+                        + "<b style='color:#93C5FD;'>" + (ffmpegAvailable ? "Pure-Java + FFmpeg" : "Pure-Java (H.264 + AAC)")
+                        + "</b></html>");
         tip.setFont(Theme.FONT_SMALL);
-        tip.setForeground(Theme.TEXT_SECONDARY);
         root.add(tip, BorderLayout.NORTH);
 
-        String[] cols = {"itag", "类型", "分辨率 / 码率", "FPS", "编码", "容器", "大小", "纯Java合并"};
+        String[] cols = {"itag", "类型", "分辨率 / 码率", "FPS", "编码", "容器", "大小", "纯Java支持"};
         DefaultTableModel model = new DefaultTableModel(cols, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -70,22 +73,51 @@ public final class FormatPickerDialog extends JDialog {
         }
 
         table = new JTable(model);
-        table.setRowHeight(26);
+        table.setRowHeight(30);
         table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        table.setGridColor(Theme.BORDER_COLOR);
+        table.setBackground(Theme.BG_CARD);
+        table.setForeground(Theme.TEXT_PRIMARY);
+        table.setSelectionBackground(Theme.PILL_BLUE_BG);
+        table.setSelectionForeground(Theme.PILL_BLUE_FG);
+        table.setGridColor(Theme.BORDER_SUBTLE);
         table.setShowVerticalLines(false);
+        table.setIntercellSpacing(new Dimension(0, 1));
         table.getTableHeader().setReorderingAllowed(false);
+        table.getTableHeader().setBackground(Theme.BG_SIDEBAR);
+        table.getTableHeader().setForeground(Theme.TEXT_SECONDARY);
+        table.getTableHeader().setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_DEFAULT));
+        table.getTableHeader().setPreferredSize(new Dimension(0, 32));
 
+        DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected,
+                                                           boolean hasFocus, int row, int column) {
+                JLabel lbl = (JLabel) super.getTableCellRendererComponent(t, value, isSelected, false, row, column);
+                lbl.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+                if (!isSelected) {
+                    lbl.setBackground(row % 2 == 0 ? Theme.BG_CARD : new Color(0x14, 0x19, 0x21));
+                    lbl.setForeground(column == 0 ? Theme.ACCENT_CYAN : Theme.TEXT_PRIMARY);
+                }
+                return lbl;
+            }
+        };
+        for (int i = 0; i < table.getColumnCount(); i++) {
+            table.getColumnModel().getColumn(i).setCellRenderer(cellRenderer);
+        }
+
+        Theme.RoundedCardPanel tableWrap = new Theme.RoundedCardPanel(12);
+        tableWrap.setLayout(new BorderLayout());
+        tableWrap.setBorder(BorderFactory.createEmptyBorder(1, 1, 1, 1));
         JScrollPane scroll = new JScrollPane(table);
-        scroll.setPreferredSize(new Dimension(760, 360));
-        scroll.getViewport().setBackground(Color.WHITE);
-        scroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_COLOR));
-        root.add(scroll, BorderLayout.CENTER);
+        Theme.styleDarkScrollPane(scroll, Theme.BG_CARD);
+        scroll.setPreferredSize(new Dimension(780, 380));
+        tableWrap.add(scroll, BorderLayout.CENTER);
+        root.add(tableWrap, BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         footer.setOpaque(false);
 
-        Theme.ModernButton cancelBtn = Theme.ModernButton.secondary("取消");
+        Theme.ModernButton cancelBtn = Theme.ModernButton.ghost("取消");
         cancelBtn.addActionListener(e -> dispose());
 
         Theme.ModernButton confirmBtn = Theme.ModernButton.primary("使用选中格式");

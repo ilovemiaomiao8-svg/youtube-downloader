@@ -18,21 +18,26 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
-import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Insets;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,21 +45,30 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Main desktop window for the YouTube & Bilibili High-Speed Video Downloader.
+ * Antigravity-inspired desktop workspace with left navigation sidebar, floating URL composer,
+ * real-time multi-task download feed, dedicated terminal log view, and inline settings page.
  */
 public final class MainWindow extends JFrame {
+
+    private enum NavPage {
+        ALL_TASKS,
+        ACTIVE_TASKS,
+        COMPLETED_TASKS,
+        LOGS,
+        SETTINGS
+    }
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private static final String[] QUALITY_LABELS = {
             "最佳画质 (推荐)",
-            "4K 超清 (2160p)",
-            "2K 超清 (1440p)",
+            "4K 超清 · 2160p",
+            "2K 超清 · 1440p",
             "1080p 全高清",
             "720p 高清",
             "480p 标清",
             "360p 快速直下",
-            "仅音频 (M4A)"
+            "仅音频 · M4A"
     };
     private static final String[] QUALITY_VALUES = {
             "best", "2160p", "1440p", "1080p", "720p", "480p", "progressive", "audio"
@@ -63,17 +77,33 @@ public final class MainWindow extends JFrame {
     private final GuiConfig config;
     private final DownloadTaskManager taskManager;
 
-    // Header widgets
-    private final Theme.PillBadge engineBadge;
-    private final Theme.ModernButton biliAccountBtn;
+    // Sidebar navigation
+    private final Theme.SidebarNavItem navAllBtn;
+    private final Theme.SidebarNavItem navActiveBtn;
+    private final Theme.SidebarNavItem navCompletedBtn;
+    private final Theme.SidebarNavItem navLogsBtn;
+    private final Theme.SidebarNavItem navSettingsBtn;
 
-    // Input & preview widgets
-    private final JTextField urlField;
+    // Sidebar status dock
+    private final JLabel sidebarSpeedValue;
+    private final JLabel sidebarActiveHint;
+    private final Theme.PillBadge engineBadge;
+    private final Theme.ModernButton biliStatusBtn;
+
+    // Workspace CardLayout
+    private final CardLayout workspaceCards = new CardLayout();
+    private final JPanel workspaceHost = new JPanel(workspaceCards);
+    private NavPage currentPage = NavPage.ALL_TASKS;
+
+    // Downloads page widgets
+    private final JLabel pageHeadingLabel;
+    private final Theme.RoundedCardPanel composerCard;
+    private final Theme.PlaceholderTextField urlField;
     private final Theme.ModernButton parseBtn;
     private final Theme.ModernButton quickDownloadBtn;
     private final JComboBox<String> qualityCombo;
-    private final JLabel customFormatLabel;
-    private final JTextField outputDirQuickField;
+    private final Theme.ModernButton customFmtBtn;
+    private final Theme.ModernButton outputDirChipBtn;
 
     private final Theme.RoundedCardPanel previewCard;
     private final JLabel previewTitleLabel;
@@ -81,17 +111,13 @@ public final class MainWindow extends JFrame {
     private final JPanel biliNoticeBar;
     private final JLabel biliNoticeLabel;
 
-    // Task list widgets
-    private final JLabel taskHeaderLabel;
-    private final Theme.PillBadge totalSpeedBadge;
     private final JPanel taskListContainer;
     private final Map<String, TaskCardPanel> cardMap = new LinkedHashMap<String, TaskCardPanel>();
     private final Set<String> dirtyTaskIds = ConcurrentHashMap.newKeySet();
 
-    // Log drawer
-    private final JPanel logPanel;
+    // Logs & Settings pages
     private final JTextArea logArea;
-    private final Theme.ModernButton toggleLogBtn;
+    private final SettingsPanel settingsPanel;
 
     private volatile VideoInfo currentParsedInfo;
     private volatile String currentParsedUrl;
@@ -99,165 +125,292 @@ public final class MainWindow extends JFrame {
     private final Timer uiRefreshTimer;
 
     public MainWindow(CliOptions initialCliOptions) {
-        super("YouTube / Bilibili 视频下载器  v" + CliParser.APP_VERSION);
+        super("YTDL Studio · 视频下载工作台 v" + CliParser.APP_VERSION);
         this.config = GuiConfig.load(initialCliOptions);
         this.taskManager = new DownloadTaskManager(config, new TaskStore());
 
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setMinimumSize(new Dimension(920, 680));
-        setPreferredSize(new Dimension(1020, 760));
+        setMinimumSize(new Dimension(980, 680));
+        setPreferredSize(new Dimension(1120, 760));
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.BG_CANVAS);
 
-        // ============================================================
-        // 1. Header Bar
-        // ============================================================
-        JPanel header = new JPanel(new BorderLayout(12, 0));
-        header.setBackground(Theme.BG_HEADER);
-        header.setBorder(BorderFactory.createEmptyBorder(14, 20, 14, 20));
+        // ==================================================================
+        // 1. Left Sidebar (Antigravity Navigation Rail + Live Status Dock)
+        // ==================================================================
+        JPanel sidebar = new JPanel(new BorderLayout());
+        sidebar.setBackground(Theme.BG_SIDEBAR);
+        sidebar.setPreferredSize(new Dimension(232, 0));
+        sidebar.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Theme.BORDER_SUBTLE));
 
-        JPanel brandBox = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        brandBox.setOpaque(false);
+        // Brand header
+        JPanel brandPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        brandPanel.setOpaque(false);
+        brandPanel.setBorder(BorderFactory.createEmptyBorder(20, 16, 18, 16));
 
-        JLabel appTitle = new JLabel("Video Downloader");
-        appTitle.setFont(Theme.FONT_TITLE);
-        appTitle.setForeground(Color.WHITE);
+        JLabel logoIcon = new JLabel(Icons.appLogo(28));
+        JPanel brandText = new JPanel();
+        brandText.setLayout(new BoxLayout(brandText, BoxLayout.Y_AXIS));
+        brandText.setOpaque(false);
+        JLabel brandTitle = new JLabel("YTDL Studio");
+        brandTitle.setFont(Theme.FONT_TITLE);
+        brandTitle.setForeground(Theme.TEXT_PRIMARY);
+        JLabel brandSub = new JLabel("v" + CliParser.APP_VERSION + " · Multi-Stream");
+        brandSub.setFont(Theme.FONT_SMALL_BOLD);
+        brandSub.setForeground(Theme.TEXT_MUTED);
+        brandText.add(brandTitle);
+        brandText.add(brandSub);
 
-        Theme.PillBadge versionBadge = new Theme.PillBadge("v" + CliParser.APP_VERSION,
-                new Color(0x1E, 0x3A, 0x8A), new Color(0xBF, 0xDB, 0xFE));
-        engineBadge = new Theme.PillBadge("Pure-Java MP4",
-                new Color(0x06, 0x4E, 0x3B), new Color(0xA7, 0xF3, 0xD0));
+        brandPanel.add(logoIcon);
+        brandPanel.add(brandText);
+        sidebar.add(brandPanel, BorderLayout.NORTH);
 
-        brandBox.add(appTitle);
-        brandBox.add(versionBadge);
-        brandBox.add(engineBadge);
+        // Nav list
+        JPanel navList = new JPanel();
+        navList.setLayout(new BoxLayout(navList, BoxLayout.Y_AXIS));
+        navList.setOpaque(false);
+        navList.setBorder(BorderFactory.createEmptyBorder(4, 12, 12, 12));
 
-        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        headerActions.setOpaque(false);
+        navList.add(sidebarSectionLabel("下载队列"));
+        navList.add(Box.createVerticalStrut(6));
 
-        biliAccountBtn = Theme.ModernButton.headerGhost("B站扫码登录");
-        biliAccountBtn.addActionListener(e -> openBilibiliQrLoginAndRefresh());
+        navAllBtn = new Theme.SidebarNavItem("全部任务", Icons.download(15, Theme.TEXT_SECONDARY));
+        navActiveBtn = new Theme.SidebarNavItem("进行中 / 暂停", Icons.bolt(15, Theme.TEXT_SECONDARY));
+        navCompletedBtn = new Theme.SidebarNavItem("已完成", Icons.checkCircle(15, Theme.TEXT_SECONDARY));
 
-        Theme.ModernButton openDirBtn = Theme.ModernButton.headerGhost("打开下载目录");
-        openDirBtn.addActionListener(e -> openDefaultOutputDirectory());
+        navAllBtn.addActionListener(e -> switchPage(NavPage.ALL_TASKS));
+        navActiveBtn.addActionListener(e -> switchPage(NavPage.ACTIVE_TASKS));
+        navCompletedBtn.addActionListener(e -> switchPage(NavPage.COMPLETED_TASKS));
 
-        Theme.ModernButton settingsBtn = Theme.ModernButton.headerGhost("偏好设置");
-        settingsBtn.addActionListener(e -> openSettingsDialog());
+        navList.add(navAllBtn);
+        navList.add(Box.createVerticalStrut(3));
+        navList.add(navActiveBtn);
+        navList.add(Box.createVerticalStrut(3));
+        navList.add(navCompletedBtn);
 
-        headerActions.add(biliAccountBtn);
-        headerActions.add(openDirBtn);
-        headerActions.add(settingsBtn);
+        navList.add(Box.createVerticalStrut(18));
+        navList.add(sidebarSectionLabel("工作台"));
+        navList.add(Box.createVerticalStrut(6));
 
-        header.add(brandBox, BorderLayout.WEST);
-        header.add(headerActions, BorderLayout.EAST);
-        root.add(header, BorderLayout.NORTH);
+        navLogsBtn = new Theme.SidebarNavItem("活动日志", Icons.terminal(15, Theme.TEXT_SECONDARY));
+        navSettingsBtn = new Theme.SidebarNavItem("偏好设置", Icons.sliders(15, Theme.TEXT_SECONDARY));
 
-        // ============================================================
-        // 2. Main Content Container
-        // ============================================================
-        JPanel content = new JPanel(new BorderLayout(0, 14));
-        content.setBackground(Theme.BG_CANVAS);
-        content.setBorder(BorderFactory.createEmptyBorder(16, 20, 14, 20));
+        navLogsBtn.addActionListener(e -> switchPage(NavPage.LOGS));
+        navSettingsBtn.addActionListener(e -> switchPage(NavPage.SETTINGS));
 
-        JPanel topCards = new JPanel();
-        topCards.setLayout(new BoxLayout(topCards, BoxLayout.Y_AXIS));
-        topCards.setOpaque(false);
+        navList.add(navLogsBtn);
+        navList.add(Box.createVerticalStrut(3));
+        navList.add(navSettingsBtn);
+        navList.add(Box.createVerticalGlue());
 
-        // --- URL Input Card ---
-        Theme.RoundedCardPanel inputCard = new Theme.RoundedCardPanel(12);
-        inputCard.setLayout(new BorderLayout(0, 10));
-        inputCard.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+        sidebar.add(navList, BorderLayout.CENTER);
 
-        JPanel urlRow = new JPanel(new BorderLayout(8, 0));
-        urlRow.setOpaque(false);
+        // Bottom live status dock inside sidebar
+        JPanel statusDock = new JPanel();
+        statusDock.setLayout(new BoxLayout(statusDock, BoxLayout.Y_AXIS));
+        statusDock.setOpaque(false);
+        statusDock.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_SUBTLE),
+                BorderFactory.createEmptyBorder(14, 14, 16, 14)
+        ));
 
-        urlField = Theme.createStyledTextField("粘贴 YouTube 链接 / 视频ID，或 Bilibili 链接 / BV号");
+        Theme.RoundedCardPanel speedCard = new Theme.RoundedCardPanel(10);
+        speedCard.setBackground(Theme.BG_INPUT);
+        speedCard.setBorderColor(Theme.BORDER_SUBTLE);
+        speedCard.setLayout(new BorderLayout(0, 4));
+        speedCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        speedCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        speedCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+
+        JLabel speedTitle = new JLabel("实时总速率");
+        speedTitle.setFont(Theme.FONT_SMALL_BOLD);
+        speedTitle.setForeground(Theme.TEXT_MUTED);
+
+        sidebarSpeedValue = new JLabel("空闲");
+        sidebarSpeedValue.setFont(Theme.FONT_MONO);
+        sidebarSpeedValue.setForeground(Theme.TEXT_PRIMARY);
+
+        sidebarActiveHint = new JLabel("断点续传已就绪");
+        sidebarActiveHint.setFont(Theme.FONT_SMALL_BOLD);
+        sidebarActiveHint.setForeground(Theme.TEXT_MUTED);
+
+        speedCard.add(speedTitle, BorderLayout.NORTH);
+        speedCard.add(sidebarSpeedValue, BorderLayout.CENTER);
+        speedCard.add(sidebarActiveHint, BorderLayout.SOUTH);
+
+        statusDock.add(speedCard);
+        statusDock.add(Box.createVerticalStrut(10));
+
+        JPanel engineRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        engineRow.setOpaque(false);
+        engineRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        engineBadge = new Theme.PillBadge("Pure-Java MP4", Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG);
+        engineRow.add(engineBadge);
+        statusDock.add(engineRow);
+        statusDock.add(Box.createVerticalStrut(8));
+
+        biliStatusBtn = Theme.ModernButton.subtlePill("B站扫码登录");
+        biliStatusBtn.setHorizontalAlignment(JLabel.LEFT);
+        biliStatusBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
+        biliStatusBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+        biliStatusBtn.addActionListener(e -> openBilibiliQrLoginAndRefresh());
+        statusDock.add(biliStatusBtn);
+
+        sidebar.add(statusDock, BorderLayout.SOUTH);
+        root.add(sidebar, BorderLayout.WEST);
+
+        // ==================================================================
+        // 2. Right Main Workspace
+        // ==================================================================
+        workspaceHost.setBackground(Theme.BG_CANVAS);
+
+        // --- Page A: Downloads Workspace ---
+        JPanel downloadsPage = new JPanel(new BorderLayout(0, 16));
+        downloadsPage.setBackground(Theme.BG_CANVAS);
+        downloadsPage.setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
+
+        // Top page header + batch actions
+        JPanel topBar = new JPanel(new BorderLayout(12, 0));
+        topBar.setOpaque(false);
+
+        pageHeadingLabel = new JLabel("全部任务");
+        pageHeadingLabel.setFont(Theme.FONT_HERO);
+        pageHeadingLabel.setForeground(Theme.TEXT_PRIMARY);
+
+        JPanel batchActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        batchActions.setOpaque(false);
+
+        Theme.ModernButton pauseAllBtn = Theme.ModernButton.ghost("全部暂停");
+        pauseAllBtn.addActionListener(e -> taskManager.pauseAll());
+
+        Theme.ModernButton resumeAllBtn = Theme.ModernButton.ghost("全部继续");
+        resumeAllBtn.addActionListener(e -> taskManager.resumeAll());
+
+        Theme.ModernButton clearDoneBtn = Theme.ModernButton.ghost("清除已完成");
+        clearDoneBtn.addActionListener(e -> taskManager.clearCompleted());
+
+        Theme.ModernButton openOutBtn = Theme.ModernButton.secondary("打开目录");
+        openOutBtn.setIcon(Icons.folder(13, Theme.TEXT_SECONDARY));
+        openOutBtn.setIconTextGap(6);
+        openOutBtn.addActionListener(e -> openDefaultOutputDirectory());
+
+        batchActions.add(pauseAllBtn);
+        batchActions.add(resumeAllBtn);
+        batchActions.add(clearDoneBtn);
+        batchActions.add(Box.createHorizontalStrut(4));
+        batchActions.add(openOutBtn);
+
+        topBar.add(pageHeadingLabel, BorderLayout.WEST);
+        topBar.add(batchActions, BorderLayout.EAST);
+
+        // Composer + Preview stack
+        JPanel upperStack = new JPanel();
+        upperStack.setLayout(new BoxLayout(upperStack, BoxLayout.Y_AXIS));
+        upperStack.setOpaque(false);
+
+        topBar.setAlignmentX(Component.LEFT_ALIGNMENT);
+        upperStack.add(topBar);
+        upperStack.add(Box.createVerticalStrut(16));
+
+        // Antigravity-style Floating Command Composer Card
+        composerCard = new Theme.RoundedCardPanel(14);
+        composerCard.setBackground(Theme.BG_CARD);
+        composerCard.setBorderColor(Theme.BORDER_DEFAULT);
+        composerCard.setLayout(new BorderLayout(0, 0));
+        composerCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        composerCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 114));
+
+        // Composer input line (borderless inside card)
+        urlField = new Theme.PlaceholderTextField("粘贴 YouTube / Bilibili 视频链接、BV号或视频 ID，按 Enter 解析...");
+        urlField.setFont(Theme.FONT_BODY);
+        urlField.setForeground(Theme.TEXT_PRIMARY);
+        urlField.setBackground(Theme.BG_CARD);
+        urlField.setCaretColor(Theme.ACCENT_BLUE);
+        urlField.setSelectionColor(Theme.PILL_BLUE_BG);
+        urlField.setSelectedTextColor(Theme.TEXT_PRIMARY);
+        urlField.setOpaque(false);
+        urlField.setBorder(BorderFactory.createEmptyBorder(14, 18, 12, 18));
         urlField.addActionListener(e -> parseCurrentUrl());
+        urlField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                composerCard.setBorderColor(Theme.BORDER_FOCUS);
+            }
 
-        JPanel urlButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        urlButtons.setOpaque(false);
+            @Override
+            public void focusLost(FocusEvent e) {
+                composerCard.setBorderColor(Theme.BORDER_DEFAULT);
+            }
+        });
+        composerCard.add(urlField, BorderLayout.CENTER);
 
-        Theme.ModernButton pasteBtn = Theme.ModernButton.secondary("粘贴");
+        // Composer bottom action strip
+        JPanel composerFooter = new JPanel(new BorderLayout(10, 0));
+        composerFooter.setOpaque(false);
+        composerFooter.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_SUBTLE),
+                BorderFactory.createEmptyBorder(9, 14, 10, 14)
+        ));
+
+        JPanel composerLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        composerLeft.setOpaque(false);
+
+        qualityCombo = new JComboBox<String>(QUALITY_LABELS);
+        Theme.styleDarkComboBox(qualityCombo);
+        qualityCombo.setPreferredSize(new Dimension(148, 30));
+        qualityCombo.addActionListener(e -> {
+            customFormatSpec = null;
+            updateCustomFormatButton();
+        });
+
+        customFmtBtn = Theme.ModernButton.subtlePill("自选流格式");
+        customFmtBtn.setMargin(new Insets(5, 10, 5, 10));
+        customFmtBtn.addActionListener(e -> openFormatPicker());
+
+        outputDirChipBtn = Theme.ModernButton.subtlePill("");
+        outputDirChipBtn.setIcon(Icons.folder(13, Theme.TEXT_MUTED));
+        outputDirChipBtn.setIconTextGap(6);
+        outputDirChipBtn.setMargin(new Insets(5, 10, 5, 10));
+        outputDirChipBtn.addActionListener(e -> chooseQuickOutputDir());
+        refreshOutputDirChip();
+
+        composerLeft.add(qualityCombo);
+        composerLeft.add(customFmtBtn);
+        composerLeft.add(outputDirChipBtn);
+
+        JPanel composerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        composerRight.setOpaque(false);
+
+        Theme.ModernButton pasteBtn = Theme.ModernButton.ghost("粘贴");
+        pasteBtn.setMargin(new Insets(6, 10, 6, 10));
         pasteBtn.addActionListener(e -> pasteFromClipboard());
 
-        parseBtn = Theme.ModernButton.secondary("解析视频");
+        parseBtn = Theme.ModernButton.secondary("解析");
+        parseBtn.setMargin(new Insets(6, 14, 6, 14));
         parseBtn.addActionListener(e -> parseCurrentUrl());
 
         quickDownloadBtn = Theme.ModernButton.primary("立即下载");
+        quickDownloadBtn.setMargin(new Insets(6, 16, 6, 16));
         quickDownloadBtn.addActionListener(e -> quickDownload());
 
-        urlButtons.add(pasteBtn);
-        urlButtons.add(parseBtn);
-        urlButtons.add(quickDownloadBtn);
+        composerRight.add(pasteBtn);
+        composerRight.add(parseBtn);
+        composerRight.add(quickDownloadBtn);
 
-        urlRow.add(urlField, BorderLayout.CENTER);
-        urlRow.add(urlButtons, BorderLayout.EAST);
-        inputCard.add(urlRow, BorderLayout.NORTH);
+        composerFooter.add(composerLeft, BorderLayout.WEST);
+        composerFooter.add(composerRight, BorderLayout.EAST);
+        composerCard.add(composerFooter, BorderLayout.SOUTH);
 
-        // Quick options strip (Quality + Output Dir)
-        JPanel optionsRow = new JPanel(new BorderLayout(12, 0));
-        optionsRow.setOpaque(false);
+        upperStack.add(composerCard);
 
-        JPanel leftOpts = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        leftOpts.setOpaque(false);
-
-        JLabel qLbl = new JLabel("画质预设:");
-        qLbl.setFont(Theme.FONT_SMALL_BOLD);
-        qLbl.setForeground(Theme.TEXT_SECONDARY);
-
-        qualityCombo = new JComboBox<String>(QUALITY_LABELS);
-        qualityCombo.setPreferredSize(new Dimension(150, 30));
-        qualityCombo.addActionListener(e -> {
-            customFormatSpec = null;
-            updateCustomFormatLabel();
-        });
-
-        Theme.ModernButton customFmtBtn = Theme.ModernButton.secondary("自定义流格式");
-        customFmtBtn.setFont(Theme.FONT_SMALL_BOLD);
-        customFmtBtn.addActionListener(e -> openFormatPicker());
-
-        customFormatLabel = new JLabel();
-        customFormatLabel.setFont(Theme.FONT_SMALL_BOLD);
-        customFormatLabel.setForeground(Theme.ACCENT_BLUE);
-        customFormatLabel.setVisible(false);
-
-        leftOpts.add(qLbl);
-        leftOpts.add(qualityCombo);
-        leftOpts.add(customFmtBtn);
-        leftOpts.add(customFormatLabel);
-
-        JPanel rightOpts = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        rightOpts.setOpaque(false);
-
-        JLabel dirLbl = new JLabel("保存至:");
-        dirLbl.setFont(Theme.FONT_SMALL_BOLD);
-        dirLbl.setForeground(Theme.TEXT_SECONDARY);
-
-        outputDirQuickField = Theme.createStyledTextField("保存目录");
-        outputDirQuickField.setText(config.getOutputDir());
-        outputDirQuickField.setPreferredSize(new Dimension(240, 30));
-
-        Theme.ModernButton chooseDirBtn = Theme.ModernButton.secondary("更改");
-        chooseDirBtn.setFont(Theme.FONT_SMALL_BOLD);
-        chooseDirBtn.addActionListener(e -> chooseQuickOutputDir());
-
-        rightOpts.add(dirLbl);
-        rightOpts.add(outputDirQuickField);
-        rightOpts.add(chooseDirBtn);
-
-        optionsRow.add(leftOpts, BorderLayout.WEST);
-        optionsRow.add(rightOpts, BorderLayout.EAST);
-        inputCard.add(optionsRow, BorderLayout.SOUTH);
-
-        topCards.add(inputCard);
-
-        // --- Video Preview Card (shown after parsing) ---
+        // Video Preview Card (shown smoothly after parsing)
         previewCard = new Theme.RoundedCardPanel(12);
-        previewCard.setLayout(new BorderLayout(0, 8));
-        previewCard.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-        previewCard.setBorderColor(new Color(0xBF, 0xDB, 0xFE));
-        previewCard.setBackground(Theme.SOFT_BLUE_BG);
+        previewCard.setBackground(new Color(0x15, 0x1E, 0x2F));
+        previewCard.setBorderColor(new Color(0x2B, 0x3F, 0x66));
+        previewCard.setLayout(new BorderLayout(0, 10));
+        previewCard.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
+        previewCard.setAlignmentX(Component.LEFT_ALIGNMENT);
         previewCard.setVisible(false);
 
         JPanel previewMain = new JPanel(new BorderLayout(12, 0));
@@ -279,36 +432,37 @@ public final class MainWindow extends JFrame {
         previewText.add(Box.createVerticalStrut(4));
         previewText.add(previewMetaLabel);
 
-        JPanel previewButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        previewButtons.setOpaque(false);
+        JPanel previewBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        previewBtns.setOpaque(false);
 
-        Theme.ModernButton addQueueBtn = Theme.ModernButton.success("加入下载队列");
-        addQueueBtn.addActionListener(e -> enqueueParsedVideo());
+        Theme.ModernButton enqueueBtn = Theme.ModernButton.primary("加入下载队列");
+        enqueueBtn.setFont(Theme.FONT_SMALL_BOLD);
+        enqueueBtn.setMargin(new Insets(6, 14, 6, 14));
+        enqueueBtn.addActionListener(e -> enqueueParsedVideo());
 
-        Theme.ModernButton dismissPreviewBtn = Theme.ModernButton.secondary("收起");
-        dismissPreviewBtn.addActionListener(e -> previewCard.setVisible(false));
+        Theme.ModernButton closePreviewBtn = Theme.ModernButton.ghost("收起");
+        closePreviewBtn.addActionListener(e -> previewCard.setVisible(false));
 
-        previewButtons.add(addQueueBtn);
-        previewButtons.add(dismissPreviewBtn);
+        previewBtns.add(enqueueBtn);
+        previewBtns.add(closePreviewBtn);
 
         previewMain.add(previewText, BorderLayout.CENTER);
-        previewMain.add(previewButtons, BorderLayout.EAST);
+        previewMain.add(previewBtns, BorderLayout.EAST);
         previewCard.add(previewMain, BorderLayout.CENTER);
 
-        // Optional Bilibili login notice strip
+        // Optional Bilibili HD notice strip
         biliNoticeBar = new JPanel(new BorderLayout(10, 0));
         biliNoticeBar.setOpaque(true);
-        biliNoticeBar.setBackground(Theme.SOFT_AMBER_BG);
+        biliNoticeBar.setBackground(Theme.PILL_AMBER_BG);
         biliNoticeBar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0xFD, 0xE6, 0x8A), 1, true),
-                BorderFactory.createEmptyBorder(6, 10, 6, 10)
+                BorderFactory.createLineBorder(new Color(0x52, 0x3D, 0x16), 1, true),
+                BorderFactory.createEmptyBorder(7, 12, 7, 12)
         ));
         biliNoticeLabel = new JLabel();
         biliNoticeLabel.setFont(Theme.FONT_SMALL);
-        biliNoticeLabel.setForeground(new Color(0x92, 0x40, 0x0E));
+        biliNoticeLabel.setForeground(Theme.PILL_AMBER_FG);
 
-        Theme.ModernButton noticeLoginBtn = Theme.ModernButton.primary("扫码登录解锁高清");
-        noticeLoginBtn.setFont(Theme.FONT_SMALL_BOLD);
+        Theme.ModernButton noticeLoginBtn = Theme.ModernButton.secondary("扫码解锁高清");
         noticeLoginBtn.addActionListener(e -> openBilibiliQrLoginAndRefresh());
 
         biliNoticeBar.add(biliNoticeLabel, BorderLayout.CENTER);
@@ -316,98 +470,75 @@ public final class MainWindow extends JFrame {
         biliNoticeBar.setVisible(false);
         previewCard.add(biliNoticeBar, BorderLayout.SOUTH);
 
-        topCards.add(Box.createVerticalStrut(10));
-        topCards.add(previewCard);
+        upperStack.add(Box.createVerticalStrut(12));
+        upperStack.add(previewCard);
 
-        content.add(topCards, BorderLayout.NORTH);
+        downloadsPage.add(upperStack, BorderLayout.NORTH);
 
-        // ============================================================
-        // 3. Task Queue Section
-        // ============================================================
-        JPanel taskSection = new JPanel(new BorderLayout(0, 8));
-        taskSection.setOpaque(false);
-
-        JPanel taskToolbar = new JPanel(new BorderLayout(10, 0));
-        taskToolbar.setOpaque(false);
-
-        JPanel leftToolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        leftToolbar.setOpaque(false);
-
-        taskHeaderLabel = new JLabel("下载任务");
-        taskHeaderLabel.setFont(Theme.FONT_SECTION);
-        taskHeaderLabel.setForeground(Theme.TEXT_PRIMARY);
-
-        totalSpeedBadge = new Theme.PillBadge("空闲", Theme.SOFT_SLATE_BG, Theme.TEXT_MUTED);
-
-        leftToolbar.add(taskHeaderLabel);
-        leftToolbar.add(totalSpeedBadge);
-
-        JPanel rightToolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        rightToolbar.setOpaque(false);
-
-        Theme.ModernButton pauseAllBtn = Theme.ModernButton.secondary("全部暂停");
-        pauseAllBtn.setFont(Theme.FONT_SMALL_BOLD);
-        pauseAllBtn.addActionListener(e -> taskManager.pauseAll());
-
-        Theme.ModernButton resumeAllBtn = Theme.ModernButton.secondary("全部继续");
-        resumeAllBtn.setFont(Theme.FONT_SMALL_BOLD);
-        resumeAllBtn.addActionListener(e -> taskManager.resumeAll());
-
-        Theme.ModernButton clearDoneBtn = Theme.ModernButton.secondary("清除已完成");
-        clearDoneBtn.setFont(Theme.FONT_SMALL_BOLD);
-        clearDoneBtn.addActionListener(e -> taskManager.clearCompleted());
-
-        toggleLogBtn = Theme.ModernButton.secondary("活动日志");
-        toggleLogBtn.setFont(Theme.FONT_SMALL_BOLD);
-        toggleLogBtn.addActionListener(e -> toggleLogPanel());
-
-        rightToolbar.add(pauseAllBtn);
-        rightToolbar.add(resumeAllBtn);
-        rightToolbar.add(clearDoneBtn);
-        rightToolbar.add(toggleLogBtn);
-
-        taskToolbar.add(leftToolbar, BorderLayout.WEST);
-        taskToolbar.add(rightToolbar, BorderLayout.EAST);
-        taskSection.add(taskToolbar, BorderLayout.NORTH);
-
+        // Task feed list
         taskListContainer = new JPanel();
         taskListContainer.setLayout(new BoxLayout(taskListContainer, BoxLayout.Y_AXIS));
         taskListContainer.setBackground(Theme.BG_CANVAS);
-        taskListContainer.setBorder(BorderFactory.createEmptyBorder(2, 2, 10, 2));
+        taskListContainer.setBorder(BorderFactory.createEmptyBorder(2, 0, 12, 4));
 
         JScrollPane taskScroll = new JScrollPane(taskListContainer);
-        taskScroll.setBorder(BorderFactory.createEmptyBorder());
-        taskScroll.getViewport().setBackground(Theme.BG_CANVAS);
-        taskScroll.getVerticalScrollBar().setUnitIncrement(18);
-        taskSection.add(taskScroll, BorderLayout.CENTER);
+        Theme.styleDarkScrollPane(taskScroll, Theme.BG_CANVAS);
+        downloadsPage.add(taskScroll, BorderLayout.CENTER);
 
-        content.add(taskSection, BorderLayout.CENTER);
+        workspaceHost.add(downloadsPage, "DOWNLOADS");
 
-        // ============================================================
-        // 4. Collapsible Log Drawer
-        // ============================================================
-        logPanel = new JPanel(new BorderLayout(0, 4));
-        logPanel.setOpaque(false);
-        logPanel.setVisible(false);
+        // --- Page B: Full-Height Activity Log Terminal ---
+        JPanel logsPage = new JPanel(new BorderLayout(0, 14));
+        logsPage.setBackground(Theme.BG_CANVAS);
+        logsPage.setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
 
-        logArea = new JTextArea(6, 80);
+        JPanel logsHeader = new JPanel(new BorderLayout());
+        logsHeader.setOpaque(false);
+        JLabel logsTitle = new JLabel("活动日志");
+        logsTitle.setFont(Theme.FONT_HERO);
+        logsTitle.setForeground(Theme.TEXT_PRIMARY);
+
+        logArea = new JTextArea();
         logArea.setEditable(false);
         logArea.setFont(Theme.FONT_MONO);
-        logArea.setBackground(new Color(0x0F, 0x17, 0x2A));
-        logArea.setForeground(new Color(0xE2, 0xE8, 0xF0));
-        logArea.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        logArea.setBackground(new Color(0x0A, 0x0D, 0x12));
+        logArea.setForeground(new Color(0xCB, 0xD5, 0xE1));
+        logArea.setCaretColor(Theme.ACCENT_BLUE);
+
+        Theme.ModernButton clearLogBtn = Theme.ModernButton.secondary("清空日志");
+        clearLogBtn.addActionListener(e -> logArea.setText(""));
+
+        logsHeader.add(logsTitle, BorderLayout.WEST);
+        logsHeader.add(clearLogBtn, BorderLayout.EAST);
+        logsPage.add(logsHeader, BorderLayout.NORTH);
+
+        Theme.RoundedCardPanel terminalCard = new Theme.RoundedCardPanel(12);
+        terminalCard.setBackground(new Color(0x0A, 0x0D, 0x12));
+        terminalCard.setBorderColor(Theme.BORDER_SUBTLE);
+        terminalCard.setLayout(new BorderLayout());
+        terminalCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
 
         JScrollPane logScroll = new JScrollPane(logArea);
-        logScroll.setPreferredSize(new Dimension(900, 130));
-        logScroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_COLOR));
-        logPanel.add(logScroll, BorderLayout.CENTER);
+        Theme.styleDarkScrollPane(logScroll, new Color(0x0A, 0x0D, 0x12));
+        terminalCard.add(logScroll, BorderLayout.CENTER);
+        logsPage.add(terminalCard, BorderLayout.CENTER);
 
-        content.add(logPanel, BorderLayout.SOUTH);
+        workspaceHost.add(logsPage, "LOGS");
 
-        root.add(content, BorderLayout.CENTER);
+        // --- Page C: Inline Settings Page ---
+        settingsPanel = new SettingsPanel(this, config, taskManager, () -> {
+            refreshOutputDirChip();
+            refreshSidebarStatus();
+            appendLog("偏好设置已更新（线程=" + config.getThreads() + "，并发=" + config.getMaxConcurrentTasks() + "）");
+        });
+        workspaceHost.add(settingsPanel, "SETTINGS");
+
+        root.add(workspaceHost, BorderLayout.CENTER);
         setContentPane(root);
 
-        // Wire task manager callbacks (thread-safe dirty-set batching for high performance)
+        // ==================================================================
+        // 3. Task Manager Event Wiring + 100ms Batched UI Refresh
+        // ==================================================================
         taskManager.addListener(new DownloadTaskManager.TaskListener() {
             @Override
             public void onTaskListChanged() {
@@ -425,7 +556,6 @@ public final class MainWindow extends JFrame {
             }
         });
 
-        // 100ms batched UI refresh timer keeps Swing EDT ultra-smooth even under 64 worker threads
         uiRefreshTimer = new Timer(100, e -> flushDirtyTaskCards());
         uiRefreshTimer.start();
 
@@ -439,8 +569,8 @@ public final class MainWindow extends JFrame {
             }
         });
 
-        refreshHeaderBadges();
-        rebuildTaskList();
+        refreshSidebarStatus();
+        switchPage(NavPage.ALL_TASKS);
         pack();
         setLocationRelativeTo(null);
 
@@ -449,21 +579,69 @@ public final class MainWindow extends JFrame {
         }
     }
 
-    private void refreshHeaderBadges() {
+    private JLabel sidebarSectionLabel(String text) {
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(Theme.FONT_SMALL_BOLD);
+        lbl.setForeground(Theme.TEXT_MUTED);
+        lbl.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 0));
+        lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return lbl;
+    }
+
+    private void switchPage(NavPage page) {
+        this.currentPage = page;
+        navAllBtn.setActive(page == NavPage.ALL_TASKS);
+        navActiveBtn.setActive(page == NavPage.ACTIVE_TASKS);
+        navCompletedBtn.setActive(page == NavPage.COMPLETED_TASKS);
+        navLogsBtn.setActive(page == NavPage.LOGS);
+        navSettingsBtn.setActive(page == NavPage.SETTINGS);
+
+        if (page == NavPage.LOGS) {
+            workspaceCards.show(workspaceHost, "LOGS");
+        } else if (page == NavPage.SETTINGS) {
+            settingsPanel.syncFromConfig();
+            workspaceCards.show(workspaceHost, "SETTINGS");
+        } else {
+            if (page == NavPage.ALL_TASKS) {
+                pageHeadingLabel.setText("全部任务");
+            } else if (page == NavPage.ACTIVE_TASKS) {
+                pageHeadingLabel.setText("进行中 / 已暂停");
+            } else {
+                pageHeadingLabel.setText("已完成");
+            }
+            workspaceCards.show(workspaceHost, "DOWNLOADS");
+            rebuildTaskList();
+        }
+    }
+
+    private void refreshSidebarStatus() {
         try {
             DownloadService svc = taskManager.createService();
             if (svc.isFfmpegAvailable()) {
-                engineBadge.updateBadge("Pure-Java + FFmpeg (4K)",
-                        new Color(0x06, 0x4E, 0x3B), new Color(0xA7, 0xF3, 0xD0));
+                engineBadge.updateBadge("Pure-Java + FFmpeg 4K", Theme.PILL_GREEN_BG, Theme.PILL_GREEN_FG);
             } else {
-                engineBadge.updateBadge("Pure-Java MP4 (1080p)",
-                        new Color(0x1E, 0x3A, 0x8A), new Color(0xBF, 0xDB, 0xFE));
+                engineBadge.updateBadge("Pure-Java MP4 · 1080p", Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG);
             }
         } catch (Exception ignored) {
         }
 
         boolean biliLoggedIn = BilibiliSessionStore.loadSavedCookieHeader() != null;
-        biliAccountBtn.setText(biliLoggedIn ? "B站已登录" : "B站扫码登录");
+        if (biliLoggedIn) {
+            biliStatusBtn.setIcon(Icons.dot(8, Theme.ACCENT_GREEN));
+            biliStatusBtn.setText("B站已登录 (高清已解锁)");
+            biliStatusBtn.setForeground(Theme.PILL_GREEN_FG);
+        } else {
+            biliStatusBtn.setIcon(Icons.dot(8, Theme.TEXT_MUTED));
+            biliStatusBtn.setText("B站扫码登录");
+            biliStatusBtn.setForeground(Theme.TEXT_SECONDARY);
+        }
+    }
+
+    private void refreshOutputDirChip() {
+        File dir = new File(config.getOutputDir());
+        String name = dir.getName().isEmpty() ? dir.getAbsolutePath() : dir.getName();
+        outputDirChipBtn.setText("目录: " + name);
+        outputDirChipBtn.setToolTipText("保存至: " + dir.getAbsolutePath() + "（点击更改）");
     }
 
     private void pasteFromClipboard() {
@@ -498,17 +676,17 @@ public final class MainWindow extends JFrame {
                     currentParsedInfo = info;
                     currentParsedUrl = rawUrl;
                     customFormatSpec = null;
-                    updateCustomFormatLabel();
+                    updateCustomFormatButton();
                     showVideoPreview(info);
                     parseBtn.setEnabled(true);
-                    parseBtn.setText("解析视频");
+                    parseBtn.setText("解析");
                     quickDownloadBtn.setEnabled(true);
                     appendLog("解析成功: " + info.getTitle() + " (" + info.getFormats().size() + " 个可用流)");
                 });
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> {
                     parseBtn.setEnabled(true);
-                    parseBtn.setText("解析视频");
+                    parseBtn.setText("解析");
                     quickDownloadBtn.setEnabled(true);
                     String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                     appendLog("解析失败: " + msg);
@@ -524,9 +702,9 @@ public final class MainWindow extends JFrame {
     private void showVideoPreview(VideoInfo info) {
         previewTitleLabel.setText(info.getTitle());
         String meta = "作者: " + info.getAuthor()
-                + "   |   时长: " + FormatUtils.formatDuration(info.getLengthSeconds())
-                + "   |   播放: " + FormatUtils.formatCount(info.getViewCount())
-                + "   |   可用流: " + info.getFormats().size() + " 个";
+                + "   ·   时长: " + FormatUtils.formatDuration(info.getLengthSeconds())
+                + "   ·   播放: " + FormatUtils.formatCount(info.getViewCount())
+                + "   ·   可用流: " + info.getFormats().size() + " 个";
         previewMetaLabel.setText(meta);
 
         if (info.isLoginRecommended() && info.getQualityNotice() != null) {
@@ -550,15 +728,17 @@ public final class MainWindow extends JFrame {
         VideoInfo matchedInfo = rawUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
         String formatSpec = (matchedInfo != null) ? customFormatSpec : null;
         String quality = getSelectedQualityValue();
-        String outputDir = getActiveOutputDir();
 
-        taskManager.enqueue(rawUrl, matchedInfo, quality, formatSpec, outputDir);
+        taskManager.enqueue(rawUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
         urlField.setText("");
         previewCard.setVisible(false);
         currentParsedInfo = null;
         currentParsedUrl = null;
         customFormatSpec = null;
-        updateCustomFormatLabel();
+        updateCustomFormatButton();
+        if (currentPage == NavPage.COMPLETED_TASKS) {
+            switchPage(NavPage.ALL_TASKS);
+        }
     }
 
     private void enqueueParsedVideo() {
@@ -566,18 +746,18 @@ public final class MainWindow extends JFrame {
             quickDownload();
             return;
         }
-        taskManager.enqueue(currentParsedUrl, currentParsedInfo, getSelectedQualityValue(), customFormatSpec, getActiveOutputDir());
+        taskManager.enqueue(currentParsedUrl, currentParsedInfo, getSelectedQualityValue(), customFormatSpec, config.getOutputDir());
         previewCard.setVisible(false);
         urlField.setText("");
         currentParsedInfo = null;
         currentParsedUrl = null;
         customFormatSpec = null;
-        updateCustomFormatLabel();
+        updateCustomFormatButton();
     }
 
     private void openFormatPicker() {
         if (currentParsedInfo == null) {
-            JOptionPane.showMessageDialog(this, "请先点击「解析视频」，再选择自定义音视频流格式。",
+            JOptionPane.showMessageDialog(this, "请先点击「解析」，再选择自定义音视频流格式。",
                     "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
@@ -590,16 +770,17 @@ public final class MainWindow extends JFrame {
         dlg.setVisible(true);
         if (dlg.getSelectedFormatSpec() != null) {
             customFormatSpec = dlg.getSelectedFormatSpec();
-            updateCustomFormatLabel();
+            updateCustomFormatButton();
         }
     }
 
-    private void updateCustomFormatLabel() {
+    private void updateCustomFormatButton() {
         if (customFormatSpec != null && !customFormatSpec.isEmpty()) {
-            customFormatLabel.setText("已选流: -f " + customFormatSpec);
-            customFormatLabel.setVisible(true);
+            customFmtBtn.setText("流: " + customFormatSpec);
+            customFmtBtn.setPalette(Theme.PILL_BLUE_BG, Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG, Theme.BORDER_FOCUS);
         } else {
-            customFormatLabel.setVisible(false);
+            customFmtBtn.setText("自选流格式");
+            customFmtBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
         }
     }
 
@@ -608,7 +789,8 @@ public final class MainWindow extends JFrame {
             DownloadService svc = taskManager.createService();
             BilibiliQrDialog dlg = new BilibiliQrDialog(this, svc);
             dlg.setVisible(true);
-            refreshHeaderBadges();
+            refreshSidebarStatus();
+            settingsPanel.refreshBilibiliStatus();
             if (dlg.isLoginSucceeded()) {
                 appendLog("Bilibili 扫码登录成功！");
                 if (currentParsedUrl != null && previewCard.isVisible()) {
@@ -622,31 +804,20 @@ public final class MainWindow extends JFrame {
         }
     }
 
-    private void openSettingsDialog() {
-        SettingsDialog dlg = new SettingsDialog(this, config, taskManager);
-        dlg.setVisible(true);
-        if (dlg.isSaved()) {
-            outputDirQuickField.setText(config.getOutputDir());
-            refreshHeaderBadges();
-            appendLog("偏好设置已更新（线程数=" + config.getThreads() + ", 并发任务数=" + config.getMaxConcurrentTasks() + "）");
-        }
-    }
-
     private void chooseQuickOutputDir() {
-        JFileChooser fc = new JFileChooser(new File(getActiveOutputDir()));
+        JFileChooser fc = new JFileChooser(new File(config.getOutputDir()));
         fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        fc.setDialogTitle("选择保存目录");
+        fc.setDialogTitle("选择下载保存目录");
         if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
-            String dir = fc.getSelectedFile().getAbsolutePath();
-            outputDirQuickField.setText(dir);
-            config.setOutputDir(dir);
+            config.setOutputDir(fc.getSelectedFile().getAbsolutePath());
             config.save();
+            refreshOutputDirChip();
         }
     }
 
     private void openDefaultOutputDirectory() {
         try {
-            File dir = new File(getActiveOutputDir());
+            File dir = new File(config.getOutputDir());
             if (!dir.exists()) {
                 dir.mkdirs();
             }
@@ -665,26 +836,50 @@ public final class MainWindow extends JFrame {
         return "best";
     }
 
-    private String getActiveOutputDir() {
-        String text = outputDirQuickField.getText().trim();
-        return text.isEmpty() ? config.getOutputDir() : text;
+    private List<DownloadTask> filterTasks(List<DownloadTask> all) {
+        if (currentPage == NavPage.ACTIVE_TASKS) {
+            List<DownloadTask> res = new ArrayList<DownloadTask>();
+            for (DownloadTask t : all) {
+                if (t.getStatus() != DownloadTask.Status.COMPLETED) {
+                    res.add(t);
+                }
+            }
+            return res;
+        }
+        if (currentPage == NavPage.COMPLETED_TASKS) {
+            List<DownloadTask> res = new ArrayList<DownloadTask>();
+            for (DownloadTask t : all) {
+                if (t.getStatus() == DownloadTask.Status.COMPLETED) {
+                    res.add(t);
+                }
+            }
+            return res;
+        }
+        return all;
     }
 
     private void rebuildTaskList() {
         List<DownloadTask> allTasks = taskManager.getTasks();
+        List<DownloadTask> visibleTasks = filterTasks(allTasks);
         taskListContainer.removeAll();
         cardMap.clear();
 
-        if (allTasks.isEmpty()) {
-            JPanel emptyPanel = new JPanel(new BorderLayout());
-            emptyPanel.setOpaque(false);
-            emptyPanel.setBorder(BorderFactory.createEmptyBorder(60, 20, 60, 20));
+        if (visibleTasks.isEmpty()) {
+            JPanel emptyWrap = new JPanel(new BorderLayout());
+            emptyWrap.setOpaque(false);
+            emptyWrap.setBorder(BorderFactory.createEmptyBorder(72, 20, 72, 20));
+            String headline = currentPage == NavPage.COMPLETED_TASKS ? "尚无已完成的下载" : "开始你的高速下载";
+            String desc = currentPage == NavPage.COMPLETED_TASKS
+                    ? "完成的视频任务将会展示在这里，点击即可快速打开所在文件夹"
+                    : "在上方输入框粘贴 YouTube 或 Bilibili 链接 · 多线程 NIO 并行写入 · 随时暂停与断点续传";
             JLabel emptyLbl = new JLabel(
-                    "<html><center><div style='font-size:14px;color:#475569;font-weight:bold;'>暂无下载任务</div>"
-                            + "<div style='margin-top:6px;color:#94A3B8;'>在上方粘贴 YouTube / Bilibili 链接即可开始高速多线程下载，支持随时暂停与断点续传</div></center></html>",
+                    "<html><center>"
+                            + "<div style='font-size:15px;color:#E2E8F0;font-weight:bold;'>" + headline + "</div>"
+                            + "<div style='margin-top:8px;font-size:12px;color:#64748B;'>" + desc + "</div>"
+                            + "</center></html>",
                     JLabel.CENTER);
-            emptyPanel.add(emptyLbl, BorderLayout.CENTER);
-            taskListContainer.add(emptyPanel);
+            emptyWrap.add(emptyLbl, BorderLayout.CENTER);
+            taskListContainer.add(emptyWrap);
         } else {
             TaskCardPanel.ActionHandler handler = new TaskCardPanel.ActionHandler() {
                 @Override
@@ -704,60 +899,85 @@ public final class MainWindow extends JFrame {
                 }
             };
 
-            for (DownloadTask task : allTasks) {
+            for (DownloadTask task : visibleTasks) {
                 TaskCardPanel card = new TaskCardPanel(task, handler);
+                card.setAlignmentX(Component.LEFT_ALIGNMENT);
                 cardMap.put(task.getId(), card);
                 taskListContainer.add(card);
                 taskListContainer.add(Box.createVerticalStrut(10));
             }
         }
 
-        updateTaskSummaryBar(allTasks.size());
+        updateSidebarMetrics(allTasks);
         taskListContainer.revalidate();
         taskListContainer.repaint();
     }
 
     private void flushDirtyTaskCards() {
+        boolean needListRebuild = false;
         if (!dirtyTaskIds.isEmpty()) {
             for (String id : dirtyTaskIds) {
                 dirtyTaskIds.remove(id);
                 TaskCardPanel card = cardMap.get(id);
                 if (card != null) {
                     card.updateFromTask();
+                    if (currentPage == NavPage.ACTIVE_TASKS && card.getTask().getStatus() == DownloadTask.Status.COMPLETED) {
+                        needListRebuild = true;
+                    }
                 }
             }
         }
-        updateTaskSummaryBar(cardMap.size());
-    }
-
-    private void updateTaskSummaryBar(int totalCount) {
-        int active = taskManager.getActiveCount();
-        taskHeaderLabel.setText("下载任务 (" + totalCount + ")");
-        if (active > 0) {
-            double speed = taskManager.getTotalActiveSpeed();
-            totalSpeedBadge.updateBadge(
-                    "进行中: " + active + "  |  总速度: " + FormatUtils.formatSpeed(speed),
-                    Theme.SOFT_BLUE_BG, Theme.ACCENT_BLUE
-            );
+        if (needListRebuild) {
+            rebuildTaskList();
         } else {
-            totalSpeedBadge.updateBadge("空闲", Theme.SOFT_SLATE_BG, Theme.TEXT_MUTED);
+            updateSidebarMetrics(taskManager.getTasks());
         }
     }
 
-    private void toggleLogPanel() {
-        boolean next = !logPanel.isVisible();
-        logPanel.setVisible(next);
-        toggleLogBtn.setText(next ? "隐藏日志" : "活动日志");
-        revalidate();
-        repaint();
+    private void updateSidebarMetrics(List<DownloadTask> allTasks) {
+        int total = allTasks.size();
+        int activeOrPaused = 0;
+        int completed = 0;
+        int running = 0;
+        double speed = 0.0;
+
+        for (DownloadTask t : allTasks) {
+            if (t.getStatus() == DownloadTask.Status.COMPLETED) {
+                completed++;
+            } else {
+                activeOrPaused++;
+            }
+            if (t.isActive()) {
+                running++;
+            }
+            if (t.getStatus() == DownloadTask.Status.DOWNLOADING) {
+                speed += t.getSpeedBytesPerSec();
+            }
+        }
+
+        navAllBtn.setBadgeText(total > 0 ? String.valueOf(total) : null);
+        navActiveBtn.setBadgeText(activeOrPaused > 0 ? String.valueOf(activeOrPaused) : null);
+        navCompletedBtn.setBadgeText(completed > 0 ? String.valueOf(completed) : null);
+
+        if (running > 0) {
+            sidebarSpeedValue.setText(FormatUtils.formatSpeed(speed));
+            sidebarSpeedValue.setForeground(Theme.ACCENT_CYAN);
+            sidebarActiveHint.setText("正在运行 " + running + " 个任务 · " + config.getThreads() + " 线程");
+        } else {
+            sidebarSpeedValue.setText("空闲 · 0 B/s");
+            sidebarSpeedValue.setForeground(Theme.TEXT_SECONDARY);
+            sidebarActiveHint.setText(activeOrPaused > 0
+                    ? (activeOrPaused + " 个已暂停任务可续传")
+                    : "断点续传已就绪");
+        }
     }
 
     private void appendLog(String msg) {
         String line = "[" + LocalTime.now().format(TIME_FMT) + "] " + msg + "\n";
         logArea.append(line);
-        if (logArea.getDocument().getLength() > 40000) {
+        if (logArea.getDocument().getLength() > 60000) {
             try {
-                logArea.replaceRange("", 0, 10000);
+                logArea.replaceRange("", 0, 15000);
             } catch (Exception ignored) {
             }
         }
