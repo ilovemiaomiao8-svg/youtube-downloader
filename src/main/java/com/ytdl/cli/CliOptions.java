@@ -19,6 +19,7 @@ public final class CliOptions {
     private boolean verbose;
     private boolean showHelp;
     private boolean showVersion;
+    private boolean gui;
 
     public String getUrl() {
         return url;
@@ -130,5 +131,13 @@ public final class CliOptions {
 
     public void setShowVersion(boolean showVersion) {
         this.showVersion = showVersion;
+    }
+
+    public boolean isGui() {
+        return gui;
+    }
+
+    public void setGui(boolean gui) {
+        this.gui = gui;
     }
 }

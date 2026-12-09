@@ -55,6 +55,119 @@ public final class BilibiliQrLogin {
     }
 
     /**
+     * Callback interface for GUI-driven Bilibili QR code login.
+     */
+    public interface GuiQrCallback {
+        void onQrReady(BufferedImage qrImage, String loginUrl);
+
+        void onStatusChange(String statusMessage);
+
+        boolean isCancelled();
+    }
+
+    /**
+     * Runs the QR code login flow for GUI callers: renders an in-memory BufferedImage,
+     * notifies status updates, and saves cookies on confirmation.
+     */
+    public String loginForGui(GuiQrCallback callback) throws IOException {
+        QrSession qr = generateQrCode();
+        BitMatrix matrix = encodeQrMatrix(qr.url);
+        BufferedImage image = renderQrImage(matrix);
+        if (callback != null) {
+            callback.onQrReady(image, qr.url);
+            callback.onStatusChange("请使用哔哩哔哩 App 扫描上方二维码");
+        }
+        LoginCookies result = pollUntilCompleteForGui(qr.qrcodeKey, callback);
+        BilibiliSessionStore.saveCookies(result.cookies, result.expiryEpochSeconds);
+        if (callback != null) {
+            callback.onStatusChange("登录成功！Cookie 已自动保存");
+        }
+        return BilibiliSessionStore.toCookieHeader(result.cookies);
+    }
+
+    private LoginCookies pollUntilCompleteForGui(String qrcodeKey, GuiQrCallback callback) throws IOException {
+        long deadlineMs = System.currentTimeMillis() + (MAX_WAIT_SECONDS * 1000L);
+        boolean scannedNotified = false;
+
+        while (System.currentTimeMillis() < deadlineMs) {
+            if (callback != null && callback.isCancelled()) {
+                throw new IOException("QR login cancelled");
+            }
+            try {
+                Thread.sleep(POLL_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("QR login cancelled", e);
+            }
+            if (callback != null && callback.isCancelled()) {
+                throw new IOException("QR login cancelled");
+            }
+
+            HttpHelper.HttpResponse resp = http.get(POLL_ENDPOINT + qrcodeKey, buildHeaders());
+            if (resp.getStatusCode() != 200) {
+                continue;
+            }
+            JsonObject root = parseJsonObject(resp.getBody());
+            JsonObject data = getObject(root, "data");
+            if (data == null) {
+                continue;
+            }
+
+            int pollCode = getInt(data, "code", -1);
+            if (pollCode == 86101) {
+                continue;
+            }
+            if (pollCode == 86090) {
+                if (!scannedNotified) {
+                    if (callback != null) {
+                        callback.onStatusChange("已扫码！请在哔哩哔哩 App 上点击「确认登录」");
+                    }
+                    scannedNotified = true;
+                }
+                continue;
+            }
+            if (pollCode == 86038) {
+                throw new IOException("二维码已过期，请点击刷新重试");
+            }
+            if (pollCode == 0) {
+                String callbackUrl = getString(data, "url");
+                LoginCookies cookies = extractCookies(resp.getSetCookies(), callbackUrl);
+                if (!cookies.cookies.containsKey("SESSDATA")) {
+                    throw new IOException("登录已确认，但未获取到 SESSDATA Cookie");
+                }
+                return cookies;
+            }
+
+            String msg = getString(data, "message");
+            throw new IOException("扫码登录失败 (code=" + pollCode + "): "
+                    + (msg != null ? msg : "未知错误"));
+        }
+
+        throw new IOException("扫码超时（" + MAX_WAIT_SECONDS + " 秒），请重试");
+    }
+
+    public static BufferedImage renderQrImage(BitMatrix matrix) {
+        int w = matrix.getWidth();
+        int h = matrix.getHeight();
+        int imgW = (w + PNG_QUIET_ZONE * 2) * PNG_MODULE_SIZE;
+        int imgH = (h + PNG_QUIET_ZONE * 2) * PNG_MODULE_SIZE;
+
+        BufferedImage image = new BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_RGB);
+        int white = 0xFFFFFF;
+        int black = 0x000000;
+
+        for (int py = 0; py < imgH; py++) {
+            for (int px = 0; px < imgW; px++) {
+                int mx = (px / PNG_MODULE_SIZE) - PNG_QUIET_ZONE;
+                int my = (py / PNG_MODULE_SIZE) - PNG_QUIET_ZONE;
+                boolean dark = (mx >= 0 && mx < w && my >= 0 && my < h) && matrix.get(mx, my);
+                image.setRGB(px, py, dark ? black : white);
+            }
+        }
+        return image;
+    }
+
+    /**
      * Runs the interactive QR code login flow, saves cookies to {@link BilibiliSessionStore},
      * and returns the resulting HTTP Cookie header string.
      */

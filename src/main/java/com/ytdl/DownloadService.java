@@ -7,6 +7,10 @@ import com.ytdl.bilibili.BilibiliUrlParser;
 import com.ytdl.cli.FormatTablePrinter;
 import com.ytdl.cli.ProgressBar;
 import com.ytdl.download.ChunkedDownloader;
+import com.ytdl.download.DownloadCancelledException;
+import com.ytdl.download.DownloadControl;
+import com.ytdl.download.DownloadPausedException;
+import com.ytdl.download.ProgressListener;
 import com.ytdl.mux.FfmpegMuxer;
 import com.ytdl.mux.MediaMuxer;
 import com.ytdl.mux.PureJavaMp4Muxer;
@@ -26,7 +30,10 @@ import java.io.Console;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * Coordinates metadata fetching, format selection, chunked downloading, and media muxing.
@@ -78,6 +85,46 @@ public final class DownloadService {
 
     public boolean isFfmpegAvailable() {
         return ffmpegExecutable != null;
+    }
+
+    public String getFfmpegExecutable() {
+        return ffmpegExecutable;
+    }
+
+    public boolean isBilibiliLoggedIn() {
+        return usingCachedBilibiliSession || explicitCookiesProvided;
+    }
+
+    public String loginBilibiliForGui(BilibiliQrLogin.GuiQrCallback callback) throws IOException {
+        String newCookieHeader = new BilibiliQrLogin(http, out).loginForGui(callback);
+        bilibiliClient.updateCookieHeader(newCookieHeader);
+        usingCachedBilibiliSession = true;
+        return newCookieHeader;
+    }
+
+    public void clearBilibiliSession() {
+        BilibiliSessionStore.clearSavedCookies();
+        bilibiliClient.updateCookieHeader(null);
+        usingCachedBilibiliSession = false;
+    }
+
+    /**
+     * Fetches metadata for GUI callers without prompting on stdin/console.
+     */
+    public VideoInfo fetchInfoWithoutPrompt(String urlOrId) throws IOException {
+        if (BilibiliUrlParser.isBilibiliInput(urlOrId)) {
+            BilibiliUrlParser.ParsedTarget target = BilibiliUrlParser.parse(urlOrId);
+            out.println("Fetching Bilibili video metadata (" + target.getDisplayId() + ")...");
+            VideoInfo info = bilibiliClient.fetchVideoInfo(urlOrId);
+            if (usingCachedBilibiliSession && bilibiliClient.isSessionExpired()) {
+                BilibiliSessionStore.clearSavedCookies();
+                usingCachedBilibiliSession = false;
+            }
+            return info;
+        }
+        String videoId = UrlParser.extractVideoId(urlOrId);
+        out.println("Fetching video metadata (ID: " + videoId + ")...");
+        return innerTubeClient.fetchVideoInfo(videoId);
     }
 
     public VideoInfo fetchInfo(String urlOrId) throws IOException {
@@ -270,6 +317,138 @@ public final class DownloadService {
             } catch (IllegalStateException ignored) {
                 // JVM is already shutting down
             }
+        }
+    }
+
+    /**
+     * Downloads with full pause/resume checkpointing and custom progress/stage callbacks (used by the GUI).
+     * When {@code explicitTargetFile} is provided, downloads directly to that path so paused tasks resume
+     * into the exact same destination without auto-numbering.
+     */
+    public File downloadResumable(VideoInfo info,
+                                  File explicitTargetFile,
+                                  String outputDir,
+                                  String formatSpec,
+                                  String quality,
+                                  boolean overwrite,
+                                  ProgressListener listener,
+                                  DownloadControl control,
+                                  Consumer<String> stageCallback) throws IOException {
+        FormatSelector.DownloadPlan plan = FormatSelector.select(
+                info, formatSpec, quality, isFfmpegAvailable());
+
+        File targetFile = (explicitTargetFile != null)
+                ? explicitTargetFile
+                : resolveOutputFile(info, outputDir, plan.getOutputExtension(), overwrite);
+
+        ProgressListener cb = listener != null ? listener : ProgressListener.NOOP;
+        DownloadControl ctrl = control != null ? control : DownloadControl.NONE;
+
+        if (!plan.isMuxed()) {
+            notifyStage(stageCallback, "下载中");
+            downloader.download(plan.getPrimaryStream(), targetFile, "Download", cb, ctrl, true);
+        } else {
+            downloadAndMuxResumable(plan, targetFile, cb, ctrl, stageCallback);
+        }
+        return targetFile;
+    }
+
+    private void downloadAndMuxResumable(FormatSelector.DownloadPlan plan,
+                                         File targetFile,
+                                         ProgressListener listener,
+                                         DownloadControl control,
+                                         Consumer<String> stageCallback) throws IOException {
+        File parentDir = targetFile.getAbsoluteFile().getParentFile();
+        if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
+            throw new IOException("Failed to create output directory: " + parentDir.getAbsolutePath());
+        }
+
+        String resumeKey = shortHash(targetFile.getAbsolutePath());
+        File tempVideo = new File(parentDir, ".ytdl_resume_" + resumeKey + "_video." + plan.getVideoStream().getFileExtension());
+        File tempAudio = new File(parentDir, ".ytdl_resume_" + resumeKey + "_audio." + plan.getAudioStream().getFileExtension());
+
+        try {
+            if (!tempVideo.isFile() || tempVideo.length() == 0) {
+                notifyStage(stageCallback, "下载视频流");
+                downloader.download(plan.getVideoStream(), tempVideo, "Video", listener, control, true);
+            } else {
+                out.println("[Resume] Video stream already completed, skipping to audio stream.");
+            }
+
+            if (!tempAudio.isFile() || tempAudio.length() == 0) {
+                notifyStage(stageCallback, "下载音频流");
+                downloader.download(plan.getAudioStream(), tempAudio, "Audio", listener, control, true);
+            } else {
+                out.println("[Resume] Audio stream already completed, skipping to muxing.");
+            }
+
+            if (control.isCancelled()) {
+                throw new DownloadCancelledException();
+            }
+            if (control.isPaused()) {
+                throw new DownloadPausedException();
+            }
+
+            MediaMuxer muxer = plan.isRequiresFfmpeg()
+                    ? new FfmpegMuxer(ffmpegExecutable)
+                    : new PureJavaMp4Muxer();
+
+            notifyStage(stageCallback, "合并音视频 (" + muxer.getName() + ")");
+            out.println("[Mux] Merging video and audio with " + muxer.getName() + "...");
+            muxer.mux(tempVideo, tempAudio, targetFile);
+
+            deleteQuietly(tempVideo);
+            deleteQuietly(tempAudio);
+            ChunkedDownloader.cleanupResumeFiles(tempVideo);
+            ChunkedDownloader.cleanupResumeFiles(tempAudio);
+        } catch (DownloadCancelledException e) {
+            deleteQuietly(tempVideo);
+            deleteQuietly(tempAudio);
+            ChunkedDownloader.cleanupResumeFiles(tempVideo);
+            ChunkedDownloader.cleanupResumeFiles(tempAudio);
+            throw e;
+        }
+    }
+
+    /**
+     * Cleans up any leftover resumable temp/partial files associated with a target output path.
+     */
+    public static void cleanupResumableArtifacts(File targetFile) {
+        if (targetFile == null) {
+            return;
+        }
+        ChunkedDownloader.cleanupResumeFiles(targetFile);
+        File parentDir = targetFile.getAbsoluteFile().getParentFile();
+        if (parentDir != null && parentDir.isDirectory()) {
+            String prefix = ".ytdl_resume_" + shortHash(targetFile.getAbsolutePath()) + "_";
+            File[] files = parentDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.getName().startsWith(prefix)) {
+                        deleteQuietly(f);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void notifyStage(Consumer<String> stageCallback, String stage) {
+        if (stageCallback != null) {
+            stageCallback.accept(stage);
+        }
+    }
+
+    private static String shortHash(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format(Locale.US, "%02x", digest[i] & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(input.hashCode());
         }
     }
 

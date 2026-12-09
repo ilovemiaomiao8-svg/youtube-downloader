@@ -4,9 +4,11 @@ import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
 import com.ytdl.cli.FormatTablePrinter;
 import com.ytdl.cli.InteractiveShell;
+import com.ytdl.gui.MainWindow;
 import com.ytdl.net.ProxyConfig;
 import com.ytdl.youtube.VideoInfo;
 
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 
 /**
@@ -46,6 +48,18 @@ public final class Main {
 
         if (options.isShowVersion()) {
             System.out.println("ytdl v" + CliParser.APP_VERSION + " (Java " + System.getProperty("java.version") + ")");
+            return 0;
+        }
+
+        boolean noUrlProvided = (options.getUrl() == null || options.getUrl().trim().isEmpty());
+        boolean launchGui = options.isGui()
+                || (noUrlProvided && System.console() == null && !GraphicsEnvironment.isHeadless() && args.length == 0);
+        if (launchGui) {
+            if (GraphicsEnvironment.isHeadless()) {
+                System.err.println("Cannot launch GUI in a headless environment.");
+                return 1;
+            }
+            MainWindow.launch(options);
             return 0;
         }
 

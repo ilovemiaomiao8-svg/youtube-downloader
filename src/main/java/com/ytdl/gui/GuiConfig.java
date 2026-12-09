@@ -1,0 +1,202 @@
+package com.ytdl.gui;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.ytdl.cli.CliOptions;
+import com.ytdl.net.ProxyConfig;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+
+/**
+ * Persistent user configuration for the desktop GUI, stored in ~/.ytdl/gui_config.json.
+ */
+public final class GuiConfig {
+
+    public enum ProxyMode {
+        AUTO,
+        MANUAL,
+        DIRECT
+    }
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private String outputDir = new File("downloads").getAbsolutePath();
+    private int threads = 8;
+    private int maxConcurrentTasks = 2;
+    private ProxyMode proxyMode = ProxyMode.AUTO;
+    private String manualProxyUrl = "";
+    private String cookiesPath = "";
+    private String ffmpegPath = "";
+    private boolean overwrite = false;
+
+    public static File getDefaultConfigFile() {
+        String home = System.getProperty("user.home", ".");
+        return new File(new File(home, ".ytdl"), "gui_config.json");
+    }
+
+    public static GuiConfig load(CliOptions cliOverrides) {
+        GuiConfig cfg = loadFromFile(getDefaultConfigFile());
+        if (cliOverrides != null) {
+            if (cliOverrides.getOutputPath() != null && !"downloads".equals(cliOverrides.getOutputPath())) {
+                cfg.setOutputDir(new File(cliOverrides.getOutputPath()).getAbsolutePath());
+            }
+            if (cliOverrides.getThreads() != 4) {
+                cfg.setThreads(cliOverrides.getThreads());
+            }
+            if (cliOverrides.isNoProxy()) {
+                cfg.setProxyMode(ProxyMode.DIRECT);
+            } else if (cliOverrides.getProxy() != null && !cliOverrides.getProxy().trim().isEmpty()) {
+                cfg.setProxyMode(ProxyMode.MANUAL);
+                cfg.setManualProxyUrl(cliOverrides.getProxy().trim());
+            }
+            if (cliOverrides.getCookiesPath() != null && !cliOverrides.getCookiesPath().trim().isEmpty()) {
+                cfg.setCookiesPath(cliOverrides.getCookiesPath().trim());
+            }
+            if (cliOverrides.getFfmpegPath() != null && !cliOverrides.getFfmpegPath().trim().isEmpty()) {
+                cfg.setFfmpegPath(cliOverrides.getFfmpegPath().trim());
+            }
+            if (cliOverrides.isOverwrite()) {
+                cfg.setOverwrite(true);
+            }
+        }
+        return cfg;
+    }
+
+    public static GuiConfig loadFromFile(File file) {
+        if (file != null && file.isFile()) {
+            try {
+                String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                GuiConfig parsed = GSON.fromJson(json, GuiConfig.class);
+                if (parsed != null) {
+                    parsed.normalize();
+                    return parsed;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        GuiConfig defaults = new GuiConfig();
+        defaults.normalize();
+        return defaults;
+    }
+
+    public void save() {
+        saveToFile(getDefaultConfigFile());
+    }
+
+    public void saveToFile(File file) {
+        normalize();
+        try {
+            File parent = file.getAbsoluteFile().getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            File tmp = new File(file.getAbsolutePath() + ".tmp");
+            Files.write(tmp.toPath(), GSON.toJson(this).getBytes(StandardCharsets.UTF_8));
+            try {
+                Files.move(tmp.toPath(), file.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    public ProxyConfig resolveProxyConfig() {
+        if (proxyMode == ProxyMode.DIRECT) {
+            return ProxyConfig.resolve(null, true);
+        }
+        if (proxyMode == ProxyMode.MANUAL && manualProxyUrl != null && !manualProxyUrl.trim().isEmpty()) {
+            return ProxyConfig.resolve(manualProxyUrl.trim(), false);
+        }
+        return ProxyConfig.resolve(null, false);
+    }
+
+    private void normalize() {
+        if (outputDir == null || outputDir.trim().isEmpty()) {
+            outputDir = new File("downloads").getAbsolutePath();
+        }
+        threads = Math.max(1, Math.min(threads, 16));
+        maxConcurrentTasks = Math.max(1, Math.min(maxConcurrentTasks, 4));
+        if (proxyMode == null) {
+            proxyMode = ProxyMode.AUTO;
+        }
+        if (manualProxyUrl == null) {
+            manualProxyUrl = "";
+        }
+        if (cookiesPath == null) {
+            cookiesPath = "";
+        }
+        if (ffmpegPath == null) {
+            ffmpegPath = "";
+        }
+    }
+
+    public String getOutputDir() {
+        return outputDir;
+    }
+
+    public void setOutputDir(String outputDir) {
+        this.outputDir = outputDir;
+    }
+
+    public int getThreads() {
+        return threads;
+    }
+
+    public void setThreads(int threads) {
+        this.threads = Math.max(1, Math.min(threads, 16));
+    }
+
+    public int getMaxConcurrentTasks() {
+        return maxConcurrentTasks;
+    }
+
+    public void setMaxConcurrentTasks(int maxConcurrentTasks) {
+        this.maxConcurrentTasks = Math.max(1, Math.min(maxConcurrentTasks, 4));
+    }
+
+    public ProxyMode getProxyMode() {
+        return proxyMode;
+    }
+
+    public void setProxyMode(ProxyMode proxyMode) {
+        this.proxyMode = proxyMode != null ? proxyMode : ProxyMode.AUTO;
+    }
+
+    public String getManualProxyUrl() {
+        return manualProxyUrl;
+    }
+
+    public void setManualProxyUrl(String manualProxyUrl) {
+        this.manualProxyUrl = manualProxyUrl != null ? manualProxyUrl.trim() : "";
+    }
+
+    public String getCookiesPath() {
+        return cookiesPath;
+    }
+
+    public void setCookiesPath(String cookiesPath) {
+        this.cookiesPath = cookiesPath != null ? cookiesPath.trim() : "";
+    }
+
+    public String getFfmpegPath() {
+        return ffmpegPath;
+    }
+
+    public void setFfmpegPath(String ffmpegPath) {
+        this.ffmpegPath = ffmpegPath != null ? ffmpegPath.trim() : "";
+    }
+
+    public boolean isOverwrite() {
+        return overwrite;
+    }
+
+    public void setOverwrite(boolean overwrite) {
+        this.overwrite = overwrite;
+    }
+}

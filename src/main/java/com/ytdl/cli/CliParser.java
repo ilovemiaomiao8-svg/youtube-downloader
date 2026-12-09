@@ -61,6 +61,8 @@ public final class CliParser {
                 opts.setOverwrite(true);
             } else if ("--verbose".equals(arg)) {
                 opts.setVerbose(true);
+            } else if ("-g".equals(arg) || "--gui".equals(arg)) {
+                opts.setGui(true);
             } else if (arg.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option: " + arg + " (use --help for usage)");
             } else {
@@ -98,6 +100,7 @@ public final class CliParser {
                 + "\n"
                 + "Usage:\n"
                 + "  ytdl                          Launch interactive CLI mode\n"
+                + "  ytdl --gui                    Launch desktop GUI mode (supports pause & resume)\n"
                 + "  ytdl <video URL> [options]    Download a video directly from the command line\n"
                 + "\n"
                 + "Options:\n"
@@ -115,6 +118,7 @@ public final class CliParser {
                 + "  --ffmpeg <path>               Custom ffmpeg executable path (optional; 1080p MP4 muxes in pure Java)\n"
                 + "  --overwrite                   Overwrite existing output file instead of auto-numbering\n"
                 + "  --verbose                     Enable verbose debug logging\n"
+                + "  -g, --gui                     Launch the desktop GUI window\n"
                 + "  -h, --help                    Show this help message\n"
                 + "  -v, --version                 Show version information\n"
                 + "\n"
