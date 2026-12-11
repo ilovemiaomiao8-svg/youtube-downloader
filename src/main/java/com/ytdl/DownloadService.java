@@ -83,6 +83,10 @@ public final class DownloadService {
         return proxyConfig;
     }
 
+    public HttpHelper getHttpHelper() {
+        return http;
+    }
+
     public boolean isFfmpegAvailable() {
         return ffmpegExecutable != null;
     }

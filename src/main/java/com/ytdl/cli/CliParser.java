@@ -1,7 +1,9 @@
 package com.ytdl.cli;
 
+import com.ytdl.bt.BtConfig;
+
 /**
- * Parses CLI flags and positional arguments for the video downloader.
+ * Parses CLI flags and positional arguments for the video & BitTorrent downloader.
  */
 public final class CliParser {
 
@@ -63,6 +65,38 @@ public final class CliParser {
                 opts.setVerbose(true);
             } else if ("-g".equals(arg) || "--gui".equals(arg)) {
                 opts.setGui(true);
+            } else if ("-s".equals(arg) || "--search".equals(arg)) {
+                opts.setSearchQuery(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--search=")) {
+                opts.setSearchQuery(arg.substring("--search=".length()));
+            } else if ("--files".equals(arg)) {
+                opts.setBtFiles(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--files=")) {
+                opts.setBtFiles(arg.substring("--files=".length()));
+            } else if ("--seed".equals(arg)) {
+                opts.setBtSeed(true);
+            } else if ("--seed-ratio".equals(arg)) {
+                opts.setBtSeedRatio(parseSeedRatio(requireNextValue(args, ++i, arg)));
+            } else if (arg.startsWith("--seed-ratio=")) {
+                opts.setBtSeedRatio(parseSeedRatio(arg.substring("--seed-ratio=".length())));
+            } else if ("--bt-max-down".equals(arg)) {
+                opts.setBtMaxDownKBps(BtConfig.parseRateLimitKBps(requireNextValue(args, ++i, arg)));
+            } else if (arg.startsWith("--bt-max-down=")) {
+                opts.setBtMaxDownKBps(BtConfig.parseRateLimitKBps(arg.substring("--bt-max-down=".length())));
+            } else if ("--bt-max-up".equals(arg)) {
+                opts.setBtMaxUpKBps(BtConfig.parseRateLimitKBps(requireNextValue(args, ++i, arg)));
+            } else if (arg.startsWith("--bt-max-up=")) {
+                opts.setBtMaxUpKBps(BtConfig.parseRateLimitKBps(arg.substring("--bt-max-up=".length())));
+            } else if ("--bt-proxy".equals(arg)) {
+                opts.setBtProxy(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--bt-proxy=")) {
+                opts.setBtProxy(arg.substring("--bt-proxy=".length()));
+            } else if ("--no-dht".equals(arg)) {
+                opts.setBtNoDht(true);
+            } else if ("--bt-port".equals(arg)) {
+                opts.setBtPort(parsePort(requireNextValue(args, ++i, arg)));
+            } else if (arg.startsWith("--bt-port=")) {
+                opts.setBtPort(parsePort(arg.substring("--bt-port=".length())));
             } else if (arg.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option: " + arg + " (use --help for usage)");
             } else {
@@ -94,39 +128,76 @@ public final class CliParser {
         }
     }
 
+    private static double parseSeedRatio(String value) {
+        try {
+            double r = Double.parseDouble(value);
+            if (r < 0.0 || Double.isNaN(r) || Double.isInfinite(r)) {
+                throw new IllegalArgumentException("Seed ratio must be >= 0: " + value);
+            }
+            return r;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid seed ratio: " + value);
+        }
+    }
+
+    private static int parsePort(String value) {
+        try {
+            int p = Integer.parseInt(value);
+            if (p < 0 || p > 65535) {
+                throw new IllegalArgumentException("BT listen port must be between 0 and 65535: " + value);
+            }
+            return p;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid BT listen port: " + value);
+        }
+    }
+
     public static String buildHelpText() {
         return ""
-                + "CLI Video Downloader (Java 21) v" + APP_VERSION + "\n"
+                + "CLI Video & BitTorrent Downloader (Java 21) v" + APP_VERSION + "\n"
                 + "\n"
                 + "Usage:\n"
-                + "  ytdl                          Launch interactive CLI mode\n"
-                + "  ytdl --gui                    Launch desktop GUI mode (supports pause & resume)\n"
-                + "  ytdl <video URL> [options]    Download a video directly from the command line\n"
+                + "  ytdl                             Launch interactive CLI mode\n"
+                + "  ytdl --gui                       Launch desktop GUI mode (supports pause & resume)\n"
+                + "  ytdl <URL|magnet|.torrent> [opt] Download a video or BitTorrent resource directly\n"
+                + "  ytdl -s <keyword>                Search public BitTorrent indexers\n"
                 + "\n"
-                + "Options:\n"
-                + "  -o, --output <path>           Output directory or file path (default: ./downloads)\n"
-                + "  -q, --quality <preset>        Quality preset (default: best)\n"
-                + "                                Values: best, 2160p/4k, 1440p, 1080p, 720p,\n"
-                + "                                        480p, 360p, progressive, audio\n"
-                + "  -F, --list-formats, -i        Show video metadata and all available formats\n"
-                + "  -f, --format <itag|v+a>       Download specific itag (e.g. -f 18 or -f 137+140)\n"
-                + "  -t, --threads <1-16>          Concurrent chunk download threads (default: 4)\n"
-                + "  --proxy <url>                 Manual proxy URL (auto-detects env/Windows proxy by default)\n"
-                + "                                Examples: --proxy http://127.0.0.1:7897 or socks5://127.0.0.1:7897\n"
-                + "  --no-proxy                    Disable automatic proxy detection and connect directly\n"
-                + "  --cookies <file>              Path to Netscape cookies.txt (for restricted videos)\n"
-                + "  --ffmpeg <path>               Custom ffmpeg executable path (optional; 1080p MP4 muxes in pure Java)\n"
-                + "  --overwrite                   Overwrite existing output file instead of auto-numbering\n"
-                + "  --verbose                     Enable verbose debug logging\n"
-                + "  -g, --gui                     Launch the desktop GUI window\n"
-                + "  -h, --help                    Show this help message\n"
-                + "  -v, --version                 Show version information\n"
+                + "Video Options:\n"
+                + "  -o, --output <path>              Output directory or file path (default: ./downloads)\n"
+                + "  -q, --quality <preset>           Quality preset (default: best)\n"
+                + "                                   Values: best, 2160p/4k, 1440p, 1080p, 720p,\n"
+                + "                                           480p, 360p, progressive, audio\n"
+                + "  -F, --list-formats, -i           Show video formats or torrent file list\n"
+                + "  -f, --format <itag|v+a>          Download specific itag (e.g. -f 18 or -f 137+140)\n"
+                + "  -t, --threads <1-16>             Concurrent chunk download threads (default: 4)\n"
+                + "  --proxy <url>                    Manual HTTP/SOCKS proxy (used for video & torrent search)\n"
+                + "  --no-proxy                       Disable automatic proxy detection and connect directly\n"
+                + "  --cookies <file>                 Path to Netscape cookies.txt (for restricted videos)\n"
+                + "  --ffmpeg <path>                  Custom ffmpeg executable path\n"
+                + "  --overwrite                      Overwrite existing output file instead of auto-numbering\n"
+                + "\n"
+                + "BitTorrent & Search Options:\n"
+                + "  -s, --search <keyword>           Search public torrent sources (Apibay/Nyaa/SolidTorrents/YTS)\n"
+                + "  --files <indices>                Select torrent file indices to download (e.g. 0,2-4)\n"
+                + "  --seed                           Keep seeding after 100% until ratio limit or Ctrl+C\n"
+                + "  --seed-ratio <ratio>             Seeding share-ratio cap when --seed is enabled (default: 1.0)\n"
+                + "  --bt-max-down <rate>             Max BT download speed (e.g. 5M, 1024K; 0=unlimited)\n"
+                + "  --bt-max-up <rate>               Max BT upload speed (default: 512K, disk/uplink safe)\n"
+                + "  --bt-proxy <url>                 Dedicated BT proxy (default: direct; e.g. socks5://127.0.0.1:7897)\n"
+                + "  --bt-port <0-65535>              BT listen port (default: 6881; 0=random)\n"
+                + "  --no-dht                         Disable BitTorrent DHT\n"
+                + "\n"
+                + "General Options:\n"
+                + "  --verbose                        Enable verbose debug logging\n"
+                + "  -g, --gui                        Launch the desktop GUI window\n"
+                + "  -h, --help                       Show this help message\n"
+                + "  -v, --version                    Show version information\n"
                 + "\n"
                 + "Examples:\n"
-                + "  ytdl <url>\n"
-                + "  ytdl <url> -q 1080p -o D:\\Videos\n"
-                + "  ytdl <url> -q audio\n"
-                + "  ytdl <url> -F\n"
-                + "  ytdl <url> -f 137+140\n";
+                + "  ytdl <youtube-or-bilibili-url> -q 1080p -o D:\\Videos\n"
+                + "  ytdl \"magnet:?xt=urn:btih:...\" -o D:\\Downloads --bt-max-up 512K\n"
+                + "  ytdl movie.torrent -F\n"
+                + "  ytdl movie.torrent --files 0,2-3 -o D:\\Downloads\n"
+                + "  ytdl -s \"ubuntu 24.04\"\n";
     }
 }

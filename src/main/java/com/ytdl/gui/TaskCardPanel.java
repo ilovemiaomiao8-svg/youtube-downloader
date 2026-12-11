@@ -15,6 +15,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Insets;
 import java.io.File;
+import java.util.Locale;
 
 /**
  * Antigravity-styled dark task card with crisp typography, thin glowing progress bar,
@@ -65,10 +66,11 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         titleCluster.setOpaque(false);
 
         boolean isBili = "Bilibili".equalsIgnoreCase(task.getPlatform());
+        boolean isBt = task.isBtTask();
         Theme.PillBadge platformBadge = new Theme.PillBadge(
-                isBili ? "B站" : "YouTube",
-                isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG,
-                isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG
+                isBt ? "BT" : (isBili ? "B站" : "YouTube"),
+                isBt ? Theme.PILL_VIOLET_BG : (isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG),
+                isBt ? Theme.PILL_VIOLET_FG : (isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG)
         );
 
         titleLabel = new JLabel(task.getTitle());
@@ -208,6 +210,14 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
                 percentLabel.setText("99%");
                 percentLabel.setForeground(Theme.PILL_VIOLET_FG);
                 break;
+            case SEEDING:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
+                statusDotLabel.setForeground(Theme.ACCENT_CYAN);
+                statusDotLabel.setText("做种中");
+                progressBar.setState(1.0, Theme.ACCENT_CYAN, Theme.ACCENT_GREEN);
+                percentLabel.setText("100%");
+                percentLabel.setForeground(Theme.ACCENT_CYAN);
+                break;
             case PARSING:
                 statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
                 statusDotLabel.setForeground(Theme.ACCENT_CYAN);
@@ -275,10 +285,22 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         }
 
         if (status == DownloadTask.Status.DOWNLOADING) {
-            sb.append("   ·   ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
+            if (task.isBtTask()) {
+                sb.append("   ·   ↓ ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
+                sb.append("  ↑ ").append(FormatUtils.formatSpeed(task.getUploadSpeedBytesPerSec()));
+                sb.append("   ·   节点 ").append(task.getPeerCount())
+                        .append(" (种 ").append(task.getSeedCount()).append(")");
+            } else {
+                sb.append("   ·   ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
+            }
             if (task.getEtaSeconds() >= 0) {
                 sb.append("   ·   剩余 ").append(FormatUtils.formatDuration(task.getEtaSeconds()));
             }
+        } else if (status == DownloadTask.Status.SEEDING) {
+            sb.append("   ·   ↑ ").append(FormatUtils.formatSpeed(task.getUploadSpeedBytesPerSec()));
+            sb.append("   ·   已上传 ").append(FormatUtils.formatBytes(task.getTotalUploadedBytes()));
+            sb.append(String.format(Locale.US, " (%.2fx)", task.getShareRatio()));
+            sb.append("   ·   节点 ").append(task.getPeerCount());
         }
         String text = sb.toString();
         metricsLabel.setText(text);
@@ -288,6 +310,13 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
     private void updateButtons(DownloadTask.Status status) {
         if (status == DownloadTask.Status.COMPLETED) {
             primaryActionBtn.setVisible(false);
+            openFolderBtn.setVisible(true);
+        } else if (status == DownloadTask.Status.SEEDING) {
+            primaryActionBtn.setVisible(true);
+            primaryActionBtn.setIcon(Icons.pause(12, Theme.TEXT_PRIMARY));
+            primaryActionBtn.setText("停止做种");
+            primaryActionBtn.setPalette(Theme.BG_ELEVATED, new Color(0x27, 0x2F, 0x3E),
+                    Theme.TEXT_PRIMARY, Theme.BORDER_DEFAULT);
             openFolderBtn.setVisible(true);
         } else if (task.canPause()) {
             primaryActionBtn.setVisible(true);
@@ -311,9 +340,14 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
     private void openOutputDirectory() {
         try {
             File target = task.getTargetFilePath() != null ? new File(task.getTargetFilePath()) : null;
-            File dir = (target != null && target.getParentFile() != null)
-                    ? target.getParentFile()
-                    : new File(task.getOutputDir());
+            File dir;
+            if (target != null && target.isDirectory()) {
+                dir = target;
+            } else if (target != null && target.getParentFile() != null) {
+                dir = target.getParentFile();
+            } else {
+                dir = new File(task.getOutputDir());
+            }
             if (dir.exists() && Desktop.isDesktopSupported()) {
                 Desktop.getDesktop().open(dir);
             }

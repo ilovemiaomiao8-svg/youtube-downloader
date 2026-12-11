@@ -2,6 +2,7 @@ package com.ytdl.gui;
 
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
+import com.ytdl.bt.BtConfig;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -15,6 +16,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
+import javax.swing.JTextArea;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
@@ -46,6 +48,24 @@ public final class SettingsPanel extends JPanel {
     private final JCheckBox overwriteCheck;
     private final JLabel biliStatusLabel;
     private final JLabel savedToastLabel;
+
+    // BitTorrent & Disk Protection controls
+    private final JSpinner btPortSpinner;
+    private final JCheckBox btDhtCheck;
+    private final JCheckBox btLsdCheck;
+    private final JSpinner btMaxDownSpinner;
+    private final JSpinner btMaxUpSpinner;
+    private final JSpinner btUploadSlotsSpinner;
+    private final JSpinner btMaxConnsSpinner;
+    private final JSpinner btDiskQueueMbSpinner;
+    private final JSpinner btDiskThreadsSpinner;
+    private final JCheckBox btSparseCheck;
+    private final JCheckBox btOsCacheCheck;
+    private final JCheckBox btSeedCheck;
+    private final JSpinner btSeedRatioSpinner;
+    private final Theme.PlaceholderTextField btProxyField;
+    private final JCheckBox btDefaultTrackersCheck;
+    private final JTextArea btExtraTrackersArea;
 
     public SettingsPanel(JFrame owner,
                          GuiConfig config,
@@ -179,6 +199,96 @@ public final class SettingsPanel extends JPanel {
         content.add(netCard);
         content.add(Box.createVerticalStrut(14));
 
+        // --- Card 2.5: BitTorrent, Upload Limits & Disk Protection ---
+        BtConfig btCfg = config.getBt();
+        Theme.RoundedCardPanel btCard = createSectionCard("BitTorrent 限速、磁盘保护与做种策略");
+        btCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 580));
+        JPanel btForm = createGridPanel();
+        gbc = createGbc();
+        r = 0;
+
+        btPortSpinner = createDarkSpinner(btCfg.getListenPort(), 0, 65535, 82);
+        btDhtCheck = createDarkCheck("启用 DHT 去中心化网络", btCfg.isEnableDht());
+        btLsdCheck = createDarkCheck("启用 LSD 局域网发现", btCfg.isEnableLsd());
+        JPanel btNetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        btNetRow.setOpaque(false);
+        btNetRow.add(mutedLabel("监听端口 (0=随机):"));
+        btNetRow.add(btPortSpinner);
+        btNetRow.add(btDhtCheck);
+        btNetRow.add(btLsdCheck);
+        addRow(btForm, gbc, r++, "BT 网络发现", btNetRow);
+
+        btMaxDownSpinner = createDarkSpinner(btCfg.getMaxDownloadRateKBps(), 0, 1048576, 92);
+        btMaxUpSpinner = createDarkSpinner(btCfg.getMaxUploadRateKBps(), 0, 1048576, 92);
+        JPanel btRateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        btRateRow.setOpaque(false);
+        btRateRow.add(mutedLabel("下载限速 KB/s (0=不限):"));
+        btRateRow.add(btMaxDownSpinner);
+        btRateRow.add(Box.createHorizontalStrut(6));
+        btRateRow.add(mutedLabel("上传限速 KB/s (默认 512 护网):"));
+        btRateRow.add(btMaxUpSpinner);
+        addRow(btForm, gbc, r++, "上下行速率上限", btRateRow);
+
+        btUploadSlotsSpinner = createDarkSpinner(btCfg.getMaxUploadSlots(), 1, 32, 64);
+        btMaxConnsSpinner = createDarkSpinner(btCfg.getMaxConnections(), 10, 500, 72);
+        btDiskQueueMbSpinner = createDarkSpinner(btCfg.getMaxQueuedDiskBytesMB(), 4, 256, 68);
+        btDiskThreadsSpinner = createDarkSpinner(btCfg.getDiskIoThreads(), 1, 8, 56);
+        JPanel btGuardRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        btGuardRow.setOpaque(false);
+        btGuardRow.add(mutedLabel("上传槽位:"));
+        btGuardRow.add(btUploadSlotsSpinner);
+        btGuardRow.add(mutedLabel("最大连接:"));
+        btGuardRow.add(btMaxConnsSpinner);
+        btGuardRow.add(mutedLabel("写队列(MB):"));
+        btGuardRow.add(btDiskQueueMbSpinner);
+        btGuardRow.add(mutedLabel("IO线程:"));
+        btGuardRow.add(btDiskThreadsSpinner);
+        addRow(btForm, gbc, r++, "上传与护盘参数", btGuardRow);
+
+        btSparseCheck = createDarkCheck("稀疏文件分配（避免新建大文件瞬时爆盘）", btCfg.isSparseAllocation());
+        btOsCacheCheck = createDarkCheck("启用 OS 缓存读写合并（减少小块随机写，保护 SSD）", btCfg.isEnableOsCache());
+        JPanel btDiskFlagsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        btDiskFlagsRow.setOpaque(false);
+        btDiskFlagsRow.add(btSparseCheck);
+        btDiskFlagsRow.add(btOsCacheCheck);
+        addRow(btForm, gbc, r++, "磁盘保护策略", btDiskFlagsRow);
+
+        btSeedCheck = createDarkCheck("下载满 100% 后继续限速做种", btCfg.isSeedAfterComplete());
+        btSeedRatioSpinner = new JSpinner(new SpinnerNumberModel(btCfg.getSeedRatioLimit(), 0.0, 20.0, 0.1));
+        styleDarkSpinner(btSeedRatioSpinner, 72);
+        btSeedRatioSpinner.setEnabled(btCfg.isSeedAfterComplete());
+        btSeedCheck.addActionListener(e -> btSeedRatioSpinner.setEnabled(btSeedCheck.isSelected()));
+        JPanel btSeedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        btSeedRow.setOpaque(false);
+        btSeedRow.add(btSeedCheck);
+        btSeedRow.add(mutedLabel("分享率上限 (0=手动停):"));
+        btSeedRow.add(btSeedRatioSpinner);
+        addRow(btForm, gbc, r++, "完成后做种", btSeedRow);
+
+        btProxyField = Theme.createDarkTextField("留空默认直连（不走 YouTube 系统 HTTP 代理）；可选 socks5://127.0.0.1:7897");
+        btProxyField.setText(btCfg.getBtProxyUrl());
+        addRow(btForm, gbc, r++, "BT 专用代理", btProxyField);
+
+        btDefaultTrackersCheck = createDarkCheck("启用内置精选公共 Tracker（加速磁力元数据与节点发现）", btCfg.isUseDefaultTrackers());
+        addRow(btForm, gbc, r++, "公共 Tracker", btDefaultTrackersCheck);
+
+        btExtraTrackersArea = new JTextArea(3, 36);
+        btExtraTrackersArea.setFont(Theme.FONT_MONO);
+        btExtraTrackersArea.setBackground(Theme.BG_INPUT);
+        btExtraTrackersArea.setForeground(Theme.TEXT_PRIMARY);
+        btExtraTrackersArea.setCaretColor(Theme.ACCENT_BLUE);
+        btExtraTrackersArea.setLineWrap(false);
+        btExtraTrackersArea.setText(btCfg.getExtraTrackers());
+        JScrollPane trackerScroll = new JScrollPane(btExtraTrackersArea);
+        Theme.styleDarkScrollPane(trackerScroll, Theme.BG_INPUT);
+        trackerScroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true));
+        trackerScroll.setPreferredSize(new Dimension(420, 68));
+        addRow(btForm, gbc, r++, "附加 Tracker", trackerScroll);
+
+        btCard.add(btForm, BorderLayout.CENTER);
+        content.add(btCard);
+        content.add(Box.createVerticalStrut(14));
+
         // --- Card 3: Bilibili Account ---
         Theme.RoundedCardPanel biliCard = createSectionCard("Bilibili 账号会话");
         JPanel biliBody = new JPanel(new BorderLayout(12, 0));
@@ -223,6 +333,24 @@ public final class SettingsPanel extends JPanel {
         outputDirField.setText(config.getOutputDir());
         threadsSpinner.setValue(config.getThreads());
         concurrentSpinner.setValue(config.getMaxConcurrentTasks());
+        BtConfig bt = config.getBt();
+        btPortSpinner.setValue(bt.getListenPort());
+        btDhtCheck.setSelected(bt.isEnableDht());
+        btLsdCheck.setSelected(bt.isEnableLsd());
+        btMaxDownSpinner.setValue(bt.getMaxDownloadRateKBps());
+        btMaxUpSpinner.setValue(bt.getMaxUploadRateKBps());
+        btUploadSlotsSpinner.setValue(bt.getMaxUploadSlots());
+        btMaxConnsSpinner.setValue(bt.getMaxConnections());
+        btDiskQueueMbSpinner.setValue(bt.getMaxQueuedDiskBytesMB());
+        btDiskThreadsSpinner.setValue(bt.getDiskIoThreads());
+        btSparseCheck.setSelected(bt.isSparseAllocation());
+        btOsCacheCheck.setSelected(bt.isEnableOsCache());
+        btSeedCheck.setSelected(bt.isSeedAfterComplete());
+        btSeedRatioSpinner.setValue(bt.getSeedRatioLimit());
+        btSeedRatioSpinner.setEnabled(bt.isSeedAfterComplete());
+        btProxyField.setText(bt.getBtProxyUrl());
+        btDefaultTrackersCheck.setSelected(bt.isUseDefaultTrackers());
+        btExtraTrackersArea.setText(bt.getExtraTrackers());
         refreshBilibiliStatus();
     }
 
@@ -277,15 +405,33 @@ public final class SettingsPanel extends JPanel {
         config.setFfmpegPath(ffmpegField.getText().trim());
         config.setOverwrite(overwriteCheck.isSelected());
 
+        BtConfig bt = config.getBt();
+        bt.setListenPort(((Number) btPortSpinner.getValue()).intValue());
+        bt.setEnableDht(btDhtCheck.isSelected());
+        bt.setEnableLsd(btLsdCheck.isSelected());
+        bt.setMaxDownloadRateKBps(((Number) btMaxDownSpinner.getValue()).intValue());
+        bt.setMaxUploadRateKBps(((Number) btMaxUpSpinner.getValue()).intValue());
+        bt.setMaxUploadSlots(((Number) btUploadSlotsSpinner.getValue()).intValue());
+        bt.setMaxConnections(((Number) btMaxConnsSpinner.getValue()).intValue());
+        bt.setMaxQueuedDiskBytesMB(((Number) btDiskQueueMbSpinner.getValue()).intValue());
+        bt.setDiskIoThreads(((Number) btDiskThreadsSpinner.getValue()).intValue());
+        bt.setSparseAllocation(btSparseCheck.isSelected());
+        bt.setEnableOsCache(btOsCacheCheck.isSelected());
+        bt.setSeedAfterComplete(btSeedCheck.isSelected());
+        bt.setSeedRatioLimit(((Number) btSeedRatioSpinner.getValue()).doubleValue());
+        bt.setBtProxyUrl(btProxyField.getText().trim());
+        bt.setUseDefaultTrackers(btDefaultTrackersCheck.isSelected());
+        bt.setExtraTrackers(btExtraTrackersArea.getText());
+        bt.normalize();
+
         try {
             config.resolveProxyConfig();
+            taskManager.applyConfigChanges();
         } catch (IllegalArgumentException ex) {
-            JOptionPane.showMessageDialog(this, "代理地址格式无效: " + ex.getMessage(),
+            JOptionPane.showMessageDialog(this, "代理或 BT 参数格式无效: " + ex.getMessage(),
                     "配置错误", JOptionPane.ERROR_MESSAGE);
             return;
         }
-
-        taskManager.applyConfigChanges();
         if (onSavedCallback != null) {
             onSavedCallback.run();
         }
@@ -346,9 +492,28 @@ public final class SettingsPanel extends JPanel {
         return l;
     }
 
+    private JCheckBox createDarkCheck(String text, boolean selected) {
+        JCheckBox cb = new JCheckBox(text);
+        cb.setOpaque(false);
+        cb.setForeground(Theme.TEXT_SECONDARY);
+        cb.setFont(Theme.FONT_SMALL);
+        cb.setFocusPainted(false);
+        cb.setSelected(selected);
+        return cb;
+    }
+
     private JSpinner createDarkSpinner(int value, int min, int max) {
+        return createDarkSpinner(value, min, max, 68);
+    }
+
+    private JSpinner createDarkSpinner(int value, int min, int max, int width) {
         JSpinner sp = new JSpinner(new SpinnerNumberModel(value, min, max, 1));
-        sp.setPreferredSize(new Dimension(68, 30));
+        styleDarkSpinner(sp, width);
+        return sp;
+    }
+
+    private void styleDarkSpinner(JSpinner sp, int width) {
+        sp.setPreferredSize(new Dimension(width, 30));
         sp.setBorder(BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true));
         if (sp.getEditor() instanceof JSpinner.DefaultEditor) {
             JSpinner.DefaultEditor ed = (JSpinner.DefaultEditor) sp.getEditor();
@@ -356,7 +521,6 @@ public final class SettingsPanel extends JPanel {
             ed.getTextField().setForeground(Theme.TEXT_PRIMARY);
             ed.getTextField().setCaretColor(Theme.ACCENT_BLUE);
         }
-        return sp;
     }
 
     private JPanel wrapWithButton(Component field, Theme.ModernButton btn) {

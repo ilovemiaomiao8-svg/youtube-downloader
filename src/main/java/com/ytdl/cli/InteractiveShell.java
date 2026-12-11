@@ -1,6 +1,13 @@
 package com.ytdl.cli;
 
 import com.ytdl.DownloadService;
+import com.ytdl.bt.BtConfig;
+import com.ytdl.bt.BtEngine;
+import com.ytdl.bt.BtInputParser;
+import com.ytdl.bt.TorrentMetadata;
+import com.ytdl.bt.search.TorrentSearchResult;
+import com.ytdl.bt.search.TorrentSearchService;
+import com.ytdl.download.DownloadControl;
 import com.ytdl.youtube.VideoInfo;
 
 import java.io.BufferedReader;
@@ -9,10 +16,12 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * Interactive command-line shell when the user launches the tool without URL arguments.
+ * Interactive command-line shell supporting YouTube, Bilibili, BitTorrent downloads, and torrent search.
  */
 public final class InteractiveShell {
 
@@ -20,6 +29,7 @@ public final class InteractiveShell {
     private final CliOptions baseOptions;
     private final BufferedReader reader;
     private final PrintStream out;
+    private BtEngine btEngine;
 
     public InteractiveShell(DownloadService service, CliOptions baseOptions, PrintStream out) {
         this.service = service;
@@ -30,38 +40,183 @@ public final class InteractiveShell {
 
     public void run() {
         printBanner();
+        try {
+            while (true) {
+                out.println();
+                out.print("Enter URL / magnet / .torrent (or 'search <keyword>', 'h' help, 'q' quit): ");
+                out.flush();
 
-        while (true) {
-            out.println();
-            out.print("Enter video URL (type 'h' for help, 'q' to quit): ");
+                String line;
+                try {
+                    line = reader.readLine();
+                } catch (IOException e) {
+                    out.println("\nFailed to read input: " + e.getMessage());
+                    break;
+                }
+                if (line == null) {
+                    break; // EOF
+                }
+
+                String trimmed = line.replace("\uFEFF", "").trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                String lower = trimmed.toLowerCase(Locale.ROOT);
+                if ("q".equals(lower) || "quit".equals(lower) || "exit".equals(lower)) {
+                    out.println("Goodbye!");
+                    break;
+                }
+                if ("h".equals(lower) || "help".equals(lower) || "?".equals(lower)) {
+                    out.println(CliParser.buildHelpText());
+                    continue;
+                }
+                if (lower.startsWith("search ") || lower.startsWith("s ")) {
+                    String query = trimmed.substring(trimmed.indexOf(' ') + 1).trim();
+                    handleTorrentSearch(query);
+                    continue;
+                }
+                if (BtInputParser.isBtInput(trimmed)) {
+                    handleBtInput(trimmed);
+                    continue;
+                }
+
+                handleSingleVideo(trimmed);
+            }
+        } finally {
+            if (btEngine != null) {
+                btEngine.shutdown();
+            }
+        }
+    }
+
+    private BtEngine getOrCreateBtEngine() {
+        if (btEngine == null) {
+            BtConfig cfg = baseOptions.toBtConfig();
+            btEngine = new BtEngine(cfg);
+        }
+        return btEngine;
+    }
+
+    private void handleTorrentSearch(String query) {
+        if (query.isEmpty()) {
+            out.println("Usage: search <keyword>");
+            return;
+        }
+        out.println("Searching public torrent indexers for \"" + query + "\"...");
+        TorrentSearchService searchService = new TorrentSearchService(service.getProxyConfig());
+        TorrentSearchService.SearchResponse response = searchService.search(
+                query, "ALL", TorrentSearchService.SortOrder.SEEDERS, 20);
+        BtCliPrinter.printSearchResults(out, query, response, 20);
+
+        List<TorrentSearchResult> results = response.getResults();
+        if (results.isEmpty()) {
+            return;
+        }
+        out.print("Enter result number to download [1-" + Math.min(20, results.size()) + "] (Enter to cancel): ");
+        out.flush();
+        try {
+            String pick = reader.readLine();
+            if (pick == null || pick.trim().isEmpty()) {
+                return;
+            }
+            int idx = Integer.parseInt(pick.trim()) - 1;
+            if (idx < 0 || idx >= Math.min(20, results.size())) {
+                out.println("Invalid selection.");
+                return;
+            }
+            TorrentSearchResult chosen = results.get(idx);
+            out.println("Selected: " + chosen.getTitle());
+            handleBtInput(chosen.getMagnetUri());
+        } catch (NumberFormatException e) {
+            out.println("Invalid number.");
+        } catch (IOException e) {
+            out.println("Failed to read input: " + e.getMessage());
+        }
+    }
+
+    private void handleBtInput(String rawInput) {
+        try {
+            BtEngine engine = getOrCreateBtEngine();
+            BtInputParser.ParsedBtInput parsed = BtInputParser.parse(rawInput);
+            TorrentMetadata meta = null;
+
+            if (parsed.getType() == BtInputParser.InputType.LOCAL_TORRENT
+                    || parsed.getType() == BtInputParser.InputType.REMOTE_TORRENT) {
+                meta = engine.fetchMetadata(rawInput, service.getHttpHelper(), 45);
+                BtCliPrinter.printTorrentSummary(out, meta);
+            } else {
+                out.println("BT Magnet  : " + (parsed.getDisplayName() != null ? parsed.getDisplayName() : parsed.getInfoHash()));
+            }
+
+            out.println("Select BitTorrent action:");
+            out.println("  [1] Download all files (default, press Enter)");
+            out.println("  [2] Inspect file list and choose specific files");
+            out.println("  [0] Cancel");
+            out.print("Choice [1]: ");
             out.flush();
 
-            String line;
+            String choice = reader.readLine();
+            if (choice == null) {
+                return;
+            }
+            choice = choice.trim();
+            if (choice.isEmpty()) {
+                choice = "1";
+            }
+            if ("0".equals(choice)) {
+                out.println("Cancelled.");
+                return;
+            }
+
+            Set<Integer> selectedFiles = null;
+            if ("2".equals(choice)) {
+                if (meta == null) {
+                    out.println("Fetching magnet metadata from DHT/trackers (up to 45s)...");
+                    meta = engine.fetchMetadata(rawInput, service.getHttpHelper(), 45);
+                    BtCliPrinter.printTorrentSummary(out, meta);
+                }
+                BtCliPrinter.printTorrentFilesTable(out, meta);
+                out.print("Enter file indices (e.g. 0,2-4 or 'all', Enter to cancel): ");
+                out.flush();
+                String spec = reader.readLine();
+                if (spec == null || spec.trim().isEmpty()) {
+                    out.println("Cancelled.");
+                    return;
+                }
+                selectedFiles = BtInputParser.parseFileSelectionSpec(spec.trim(), meta.getFiles().size());
+            } else if (!"1".equals(choice)) {
+                out.println("Invalid option: " + choice);
+                return;
+            }
+
+            BtConfig cfg = engine.getConfig();
+            out.println("Upload Cap : "
+                    + (cfg.getMaxUploadRateKBps() > 0 ? cfg.getMaxUploadRateKBps() + " KB/s" : "Unlimited")
+                    + "  |  Disk Protection : Sparse + OS Cache (" + cfg.getMaxQueuedDiskBytesMB() + " MB queue)");
+            BtCliPrinter.BtCliProgressRenderer renderer = new BtCliPrinter.BtCliProgressRenderer(out);
             try {
-                line = reader.readLine();
+                File saved = engine.download(
+                        rawInput,
+                        meta,
+                        new File(baseOptions.getOutputPath()),
+                        selectedFiles,
+                        null,
+                        service.getHttpHelper(),
+                        renderer,
+                        DownloadControl.NONE
+                );
+                renderer.finishLineIfActive();
+                out.println("BT Download complete! Saved to: " + saved.getAbsolutePath());
             } catch (IOException e) {
-                out.println("\nFailed to read input: " + e.getMessage());
-                break;
+                renderer.finishLineIfActive();
+                throw e;
             }
-            if (line == null) {
-                break; // EOF
-            }
-
-            String trimmed = line.replace("\uFEFF", "").trim();
-            if (trimmed.isEmpty()) {
-                continue;
-            }
-            String lower = trimmed.toLowerCase(Locale.ROOT);
-            if ("q".equals(lower) || "quit".equals(lower) || "exit".equals(lower)) {
-                out.println("Goodbye!");
-                break;
-            }
-            if ("h".equals(lower) || "help".equals(lower) || "?".equals(lower)) {
-                out.println(CliParser.buildHelpText());
-                continue;
-            }
-
-            handleSingleVideo(trimmed);
+        } catch (IllegalArgumentException e) {
+            out.println("Invalid BT input: " + e.getMessage());
+        } catch (IOException e) {
+            out.println("BT Download failed: " + e.getMessage());
+        } catch (Exception e) {
+            out.println("Error: " + e.getMessage());
         }
     }
 

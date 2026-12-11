@@ -1,7 +1,9 @@
 package com.ytdl.cli;
 
+import com.ytdl.bt.BtConfig;
+
 /**
- * Parsed command-line options for the video downloader CLI.
+ * Parsed command-line options for the video & BitTorrent downloader CLI.
  */
 public final class CliOptions {
 
@@ -20,6 +22,17 @@ public final class CliOptions {
     private boolean showHelp;
     private boolean showVersion;
     private boolean gui;
+
+    // BitTorrent & Torrent Search CLI options
+    private String searchQuery;
+    private String btFiles;
+    private boolean btSeed;
+    private double btSeedRatio = BtConfig.DEFAULT_SEED_RATIO_LIMIT;
+    private int btMaxDownKBps = BtConfig.DEFAULT_MAX_DOWNLOAD_RATE_KBPS;
+    private int btMaxUpKBps = BtConfig.DEFAULT_MAX_UPLOAD_RATE_KBPS;
+    private String btProxy;
+    private boolean btNoDht;
+    private int btPort = BtConfig.DEFAULT_LISTEN_PORT;
 
     public String getUrl() {
         return url;
@@ -139,5 +152,92 @@ public final class CliOptions {
 
     public void setGui(boolean gui) {
         this.gui = gui;
+    }
+
+    public String getSearchQuery() {
+        return searchQuery;
+    }
+
+    public void setSearchQuery(String searchQuery) {
+        this.searchQuery = searchQuery;
+    }
+
+    public String getBtFiles() {
+        return btFiles;
+    }
+
+    public void setBtFiles(String btFiles) {
+        this.btFiles = btFiles;
+    }
+
+    public boolean isBtSeed() {
+        return btSeed;
+    }
+
+    public void setBtSeed(boolean btSeed) {
+        this.btSeed = btSeed;
+    }
+
+    public double getBtSeedRatio() {
+        return btSeedRatio;
+    }
+
+    public void setBtSeedRatio(double btSeedRatio) {
+        this.btSeedRatio = btSeedRatio;
+    }
+
+    public int getBtMaxDownKBps() {
+        return btMaxDownKBps;
+    }
+
+    public void setBtMaxDownKBps(int btMaxDownKBps) {
+        this.btMaxDownKBps = btMaxDownKBps;
+    }
+
+    public int getBtMaxUpKBps() {
+        return btMaxUpKBps;
+    }
+
+    public void setBtMaxUpKBps(int btMaxUpKBps) {
+        this.btMaxUpKBps = btMaxUpKBps;
+    }
+
+    public String getBtProxy() {
+        return btProxy;
+    }
+
+    public void setBtProxy(String btProxy) {
+        this.btProxy = btProxy;
+    }
+
+    public boolean isBtNoDht() {
+        return btNoDht;
+    }
+
+    public void setBtNoDht(boolean btNoDht) {
+        this.btNoDht = btNoDht;
+    }
+
+    public int getBtPort() {
+        return btPort;
+    }
+
+    public void setBtPort(int btPort) {
+        this.btPort = btPort;
+    }
+
+    public BtConfig toBtConfig() {
+        BtConfig cfg = new BtConfig();
+        cfg.setListenPort(btPort);
+        cfg.setEnableDht(!btNoDht);
+        cfg.setMaxDownloadRateKBps(btMaxDownKBps);
+        cfg.setMaxUploadRateKBps(btMaxUpKBps);
+        cfg.setSeedAfterComplete(btSeed);
+        cfg.setSeedRatioLimit(btSeedRatio);
+        if (btProxy != null && !btProxy.trim().isEmpty()) {
+            cfg.setBtProxyUrl(btProxy.trim());
+        }
+        cfg.normalize();
+        return cfg;
     }
 }

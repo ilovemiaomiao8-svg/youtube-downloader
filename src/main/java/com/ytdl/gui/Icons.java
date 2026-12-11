@@ -121,6 +121,37 @@ public final class Icons {
         };
     }
 
+    public static Icon search(int size, Color color) {
+        return new VectorIcon(size, size) {
+            @Override
+            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
+                g2.setColor(color);
+                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                int r = (int) (Math.min(w, h) * 0.56);
+                g2.drawOval(x + 2, y + 2, r, r);
+                int sx = x + 2 + (int) (r * 0.82);
+                int sy = y + 2 + (int) (r * 0.82);
+                g2.drawLine(sx, sy, x + w - 2, y + h - 2);
+            }
+        };
+    }
+
+    public static Icon torrent(int size, Color color) {
+        return new VectorIcon(size, size) {
+            @Override
+            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
+                g2.setColor(color);
+                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                int cx = x + w / 2;
+                int cy = y + h / 2;
+                g2.drawOval(x + 2, y + 2, w - 4, h - 4);
+                g2.drawLine(cx, y + 4, cx, y + h - 4);
+                g2.drawLine(cx - 3, cy + 1, cx, y + h - 4);
+                g2.drawLine(cx + 3, cy + 1, cx, y + h - 4);
+            }
+        };
+    }
+
     public static Icon folder(int size, Color color) {
         return new VectorIcon(size, size) {
             @Override

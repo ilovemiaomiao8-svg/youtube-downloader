@@ -1,15 +1,26 @@
 package com.ytdl;
 
+import com.ytdl.bt.BtConfig;
+import com.ytdl.bt.BtEngine;
+import com.ytdl.bt.BtInputParser;
+import com.ytdl.bt.TorrentMetadata;
+import com.ytdl.bt.search.TorrentSearchResult;
+import com.ytdl.bt.search.TorrentSearchService;
+import com.ytdl.cli.BtCliPrinter;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
 import com.ytdl.cli.FormatTablePrinter;
 import com.ytdl.cli.InteractiveShell;
+import com.ytdl.download.DownloadControl;
 import com.ytdl.gui.MainWindow;
 import com.ytdl.net.ProxyConfig;
 import com.ytdl.youtube.VideoInfo;
 
 import java.awt.GraphicsEnvironment;
+import java.io.File;
 import java.io.IOException;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Main entry point for the CLI Video Downloader.
@@ -51,7 +62,8 @@ public final class Main {
             return 0;
         }
 
-        boolean noUrlProvided = (options.getUrl() == null || options.getUrl().trim().isEmpty());
+        boolean noUrlProvided = (options.getUrl() == null || options.getUrl().trim().isEmpty())
+                && (options.getSearchQuery() == null || options.getSearchQuery().trim().isEmpty());
         boolean launchGui = options.isGui()
                 || (noUrlProvided && System.console() == null && !GraphicsEnvironment.isHeadless() && args.length == 0);
         if (launchGui) {
@@ -86,13 +98,23 @@ public final class Main {
             return 1;
         }
 
+        // Direct CLI torrent search mode (-s / --search)
+        if (options.getSearchQuery() != null && !options.getSearchQuery().trim().isEmpty()) {
+            return runCliTorrentSearch(options, proxyConfig);
+        }
+
         // Interactive mode when no URL is passed on the command line
         if (options.getUrl() == null || options.getUrl().trim().isEmpty()) {
             new InteractiveShell(service, options, System.out).run();
             return 0;
         }
 
-        // Direct CLI mode
+        // Direct CLI BitTorrent mode (magnet / .torrent / remote .torrent / bare InfoHash)
+        if (BtInputParser.isBtInput(options.getUrl())) {
+            return runCliBtDownload(options, service);
+        }
+
+        // Direct CLI video mode
         try {
             VideoInfo info = service.fetchInfo(options.getUrl());
             if (options.isListFormats()) {
@@ -123,6 +145,102 @@ public final class Main {
                 e.printStackTrace(System.err);
             }
             return 1;
+        }
+    }
+
+    private static int runCliTorrentSearch(CliOptions options, ProxyConfig proxyConfig) {
+        String query = options.getSearchQuery().trim();
+        System.out.println("Searching torrents for \"" + query + "\" (" + proxyConfig.getSourceDescription() + ")...");
+        TorrentSearchService searchService = new TorrentSearchService(proxyConfig);
+        TorrentSearchService.SearchResponse response = searchService.search(
+                query, "ALL", TorrentSearchService.SortOrder.SEEDERS, 25);
+        BtCliPrinter.printSearchResults(System.out, query, response, 25);
+        List<TorrentSearchResult> results = response.getResults();
+        if (!results.isEmpty()) {
+            System.out.println();
+            System.out.println("Top Magnet URIs (pass any magnet to `ytdl \"<magnet>\"` to download):");
+            int show = Math.min(5, results.size());
+            for (int i = 0; i < show; i++) {
+                TorrentSearchResult r = results.get(i);
+                System.out.println("  [" + (i + 1) + "] " + r.getMagnetUri());
+            }
+        }
+        return 0;
+    }
+
+    private static int runCliBtDownload(CliOptions options, DownloadService service) {
+        BtConfig btConfig = options.toBtConfig();
+        BtEngine btEngine = new BtEngine(btConfig);
+        final DownloadControl control = new DownloadControl();
+        Thread shutdownHook = new Thread(() -> {
+            control.cancel();
+            btEngine.shutdown();
+        }, "ytdl-bt-cli-shutdown");
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+        try {
+            if (options.isListFormats()) {
+                System.out.println("Fetching BitTorrent metadata...");
+                TorrentMetadata meta = btEngine.fetchMetadata(options.getUrl(), service.getHttpHelper(), 45);
+                BtCliPrinter.printTorrentSummary(System.out, meta);
+                BtCliPrinter.printTorrentFilesTable(System.out, meta);
+                return 0;
+            }
+
+            TorrentMetadata meta = null;
+            Set<Integer> selectedFiles = null;
+            if (options.getBtFiles() != null && !options.getBtFiles().trim().isEmpty()) {
+                System.out.println("Fetching torrent file list for --files selection...");
+                meta = btEngine.fetchMetadata(options.getUrl(), service.getHttpHelper(), 45);
+                BtCliPrinter.printTorrentSummary(System.out, meta);
+                selectedFiles = BtInputParser.parseFileSelectionSpec(options.getBtFiles(), meta.getFiles().size());
+                System.out.println("Selected files : " + selectedFiles.size() + " / " + meta.getNonPadFileCount());
+            }
+
+            File outDir = new File(options.getOutputPath());
+            System.out.println("Output Dir     : " + outDir.getAbsolutePath());
+            System.out.println("Upload Cap     : "
+                    + (btConfig.getMaxUploadRateKBps() > 0 ? btConfig.getMaxUploadRateKBps() + " KB/s" : "Unlimited")
+                    + "  |  Upload Slots : " + btConfig.getMaxUploadSlots()
+                    + "  |  Disk Queue : " + btConfig.getMaxQueuedDiskBytesMB() + " MB (Sparse + OS Cache)");
+            System.out.println();
+
+            BtCliPrinter.BtCliProgressRenderer renderer = new BtCliPrinter.BtCliProgressRenderer(System.out);
+            try {
+                File saved = btEngine.download(
+                        options.getUrl(),
+                        meta,
+                        outDir,
+                        selectedFiles,
+                        null,
+                        service.getHttpHelper(),
+                        renderer,
+                        control
+                );
+                renderer.finishLineIfActive();
+                System.out.println();
+                System.out.println("BT Download complete!");
+                System.out.println("Saved to : " + saved.getAbsolutePath());
+                return 0;
+            } catch (IOException e) {
+                renderer.finishLineIfActive();
+                throw e;
+            }
+        } catch (IllegalArgumentException e) {
+            System.err.println("Error: " + e.getMessage());
+            return 2;
+        } catch (IOException e) {
+            System.err.println("BT Error: " + e.getMessage());
+            if (options.isVerbose()) {
+                e.printStackTrace(System.err);
+            }
+            return 1;
+        } finally {
+            btEngine.shutdown();
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException ignored) {
+            }
         }
     }
 }

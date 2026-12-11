@@ -22,6 +22,7 @@
         <mp4parser.version>1.9.41</mp4parser.version>
         <zxing.version>3.5.3</zxing.version>
         <slf4j.version>1.7.36</slf4j.version>
+        <libtorrent4j.version>2.1.0-39</libtorrent4j.version>
         <junit.version>4.13.2</junit.version>
     </properties>
 
@@ -50,6 +51,18 @@
             <groupId>com.google.zxing</groupId>
             <artifactId>core</artifactId>
             <version>${zxing.version}</version>
+        </dependency>
+
+        <!-- Embedded BitTorrent engine (libtorrent 2.x JNI wrapper) -->
+        <dependency>
+            <groupId>org.libtorrent4j</groupId>
+            <artifactId>libtorrent4j</artifactId>
+            <version>${libtorrent4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.libtorrent4j</groupId>
+            <artifactId>libtorrent4j-windows</artifactId>
+            <version>${libtorrent4j.version}</version>
         </dependency>
 
         <!-- Silence SLF4J NOP warning from mp4parser -->

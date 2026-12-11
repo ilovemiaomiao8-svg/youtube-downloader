@@ -1,12 +1,13 @@
 package com.ytdl.gui;
 
+import com.ytdl.bt.TorrentMetadata;
 import com.ytdl.download.DownloadControl;
 import com.ytdl.youtube.VideoInfo;
 
 import java.util.UUID;
 
 /**
- * Observable download task model representing one video download in the GUI queue.
+ * Observable download task model representing one video or BitTorrent download in the GUI queue.
  */
 public final class DownloadTask {
 
@@ -15,6 +16,7 @@ public final class DownloadTask {
         PARSING("解析中"),
         DOWNLOADING("下载中"),
         MUXING("合并中"),
+        SEEDING("做种中"),
         PAUSED("已暂停"),
         COMPLETED("已完成"),
         FAILED("失败");
@@ -50,6 +52,16 @@ public final class DownloadTask {
     private volatile String errorMessage;
     private volatile boolean resumed;
     private final long createdAtMs;
+
+    // BitTorrent-specific persisted & runtime metrics
+    private volatile String btSelectedFiles;
+    private volatile String btInfoHash;
+    private volatile long totalUploadedBytes;
+    private transient volatile double uploadSpeedBytesPerSec;
+    private transient volatile int peerCount;
+    private transient volatile int seedCount;
+    private transient volatile double shareRatio;
+    private transient volatile TorrentMetadata cachedTorrentMetadata;
 
     private transient volatile VideoInfo cachedInfo;
     private transient volatile long cachedInfoAtMs;
@@ -236,6 +248,74 @@ public final class DownloadTask {
         return createdAtMs;
     }
 
+    public boolean isBtTask() {
+        return "BT".equalsIgnoreCase(platform);
+    }
+
+    public String getBtSelectedFiles() {
+        return btSelectedFiles;
+    }
+
+    public void setBtSelectedFiles(String btSelectedFiles) {
+        this.btSelectedFiles = btSelectedFiles;
+    }
+
+    public String getBtInfoHash() {
+        return btInfoHash;
+    }
+
+    public void setBtInfoHash(String btInfoHash) {
+        this.btInfoHash = btInfoHash;
+    }
+
+    public long getTotalUploadedBytes() {
+        return totalUploadedBytes;
+    }
+
+    public void setTotalUploadedBytes(long totalUploadedBytes) {
+        this.totalUploadedBytes = Math.max(0L, totalUploadedBytes);
+    }
+
+    public double getUploadSpeedBytesPerSec() {
+        return uploadSpeedBytesPerSec;
+    }
+
+    public void setUploadSpeedBytesPerSec(double uploadSpeedBytesPerSec) {
+        this.uploadSpeedBytesPerSec = Math.max(0.0, uploadSpeedBytesPerSec);
+    }
+
+    public int getPeerCount() {
+        return peerCount;
+    }
+
+    public void setPeerCount(int peerCount) {
+        this.peerCount = Math.max(0, peerCount);
+    }
+
+    public int getSeedCount() {
+        return seedCount;
+    }
+
+    public void setSeedCount(int seedCount) {
+        this.seedCount = Math.max(0, seedCount);
+    }
+
+    public double getShareRatio() {
+        return shareRatio;
+    }
+
+    public void setShareRatio(double shareRatio) {
+        this.shareRatio = Math.max(0.0, shareRatio);
+    }
+
+    public TorrentMetadata getCachedTorrentMetadata() {
+        return cachedTorrentMetadata;
+    }
+
+    public void setCachedTorrentMetadata(TorrentMetadata cachedTorrentMetadata) {
+        this.cachedTorrentMetadata = cachedTorrentMetadata;
+    }
+
     public VideoInfo getCachedInfo() {
         return cachedInfo;
     }
@@ -261,7 +341,7 @@ public final class DownloadTask {
     }
 
     public double getProgressFraction() {
-        if (status == Status.COMPLETED) {
+        if (status == Status.COMPLETED || status == Status.SEEDING) {
             return 1.0;
         }
         if (totalBytes <= 0) {
@@ -282,13 +362,15 @@ public final class DownloadTask {
         return status == Status.QUEUED
                 || status == Status.PARSING
                 || status == Status.DOWNLOADING
-                || status == Status.MUXING;
+                || status == Status.MUXING
+                || status == Status.SEEDING;
     }
 
     public boolean canPause() {
         return status == Status.QUEUED
                 || status == Status.PARSING
-                || status == Status.DOWNLOADING;
+                || status == Status.DOWNLOADING
+                || status == Status.SEEDING;
     }
 
     public boolean canResume() {

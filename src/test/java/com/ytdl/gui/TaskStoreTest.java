@@ -52,4 +52,32 @@ public class TaskStoreTest {
         DownloadTask restoredDone = loaded.get(1);
         assertEquals(DownloadTask.Status.COMPLETED, restoredDone.getStatus());
     }
+
+    @Test
+    public void testSaveAndRestoreBtTaskFieldsAndSeedingCompletion() {
+        File storeFile = new File(tempFolder.getRoot(), "gui_bt_tasks.json");
+        TaskStore store = new TaskStore(storeFile);
+
+        DownloadTask seeding = new DownloadTask(
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "Ubuntu ISO", "BitTorrent", "BT", "bt", null, "BT · 已选 2 个文件",
+                "downloads", "downloads/Ubuntu ISO");
+        seeding.setStatus(DownloadTask.Status.SEEDING);
+        seeding.setBtSelectedFiles("0,2");
+        seeding.setBtInfoHash("0123456789abcdef0123456789abcdef01234567");
+        seeding.setDownloadedBytes(100_000L);
+        seeding.setTotalBytes(100_000L);
+        seeding.setTotalUploadedBytes(50_000L);
+
+        store.saveTasks(Arrays.asList(seeding));
+
+        List<DownloadTask> loaded = store.loadTasks();
+        assertEquals(1, loaded.size());
+        DownloadTask restored = loaded.get(0);
+        assertTrue(restored.isBtTask());
+        assertEquals(DownloadTask.Status.COMPLETED, restored.getStatus());
+        assertEquals("0,2", restored.getBtSelectedFiles());
+        assertEquals("0123456789abcdef0123456789abcdef01234567", restored.getBtInfoHash());
+        assertEquals(50_000L, restored.getTotalUploadedBytes());
+    }
 }

@@ -2,6 +2,7 @@ package com.ytdl.gui;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.ytdl.bt.BtConfig;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.net.ProxyConfig;
 
@@ -32,6 +33,7 @@ public final class GuiConfig {
     private String cookiesPath = "";
     private String ffmpegPath = "";
     private boolean overwrite = false;
+    private BtConfig bt = new BtConfig();
 
     public static File getDefaultConfigFile() {
         String home = System.getProperty("user.home", ".");
@@ -62,7 +64,20 @@ public final class GuiConfig {
             if (cliOverrides.isOverwrite()) {
                 cfg.setOverwrite(true);
             }
+            if (cliOverrides.getBtProxy() != null && !cliOverrides.getBtProxy().trim().isEmpty()) {
+                cfg.getBt().setBtProxyUrl(cliOverrides.getBtProxy().trim());
+            }
+            if (cliOverrides.isBtSeed()) {
+                cfg.getBt().setSeedAfterComplete(true);
+            }
+            if (cliOverrides.getBtMaxDownKBps() != BtConfig.DEFAULT_MAX_DOWNLOAD_RATE_KBPS) {
+                cfg.getBt().setMaxDownloadRateKBps(cliOverrides.getBtMaxDownKBps());
+            }
+            if (cliOverrides.getBtMaxUpKBps() != BtConfig.DEFAULT_MAX_UPLOAD_RATE_KBPS) {
+                cfg.getBt().setMaxUploadRateKBps(cliOverrides.getBtMaxUpKBps());
+            }
         }
+        cfg.normalize();
         return cfg;
     }
 
@@ -134,6 +149,10 @@ public final class GuiConfig {
         if (ffmpegPath == null) {
             ffmpegPath = "";
         }
+        if (bt == null) {
+            bt = new BtConfig();
+        }
+        bt.normalize();
     }
 
     public String getOutputDir() {
@@ -198,5 +217,17 @@ public final class GuiConfig {
 
     public void setOverwrite(boolean overwrite) {
         this.overwrite = overwrite;
+    }
+
+    public BtConfig getBt() {
+        if (bt == null) {
+            bt = new BtConfig();
+        }
+        return bt;
+    }
+
+    public void setBt(BtConfig bt) {
+        this.bt = bt != null ? bt : new BtConfig();
+        this.bt.normalize();
     }
 }

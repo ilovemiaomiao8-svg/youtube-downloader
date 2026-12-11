@@ -50,4 +50,30 @@ public class CliParserTest {
     public void testRejectOutOfRangeThreads() {
         CliParser.parse(new String[]{"-t", "99", "aBcDeFgHiJk"});
     }
+
+    @Test
+    public void testParseBtAndSearchFlags() {
+        CliOptions search = CliParser.parse(new String[]{"-s", "ubuntu 24.04"});
+        assertEquals("ubuntu 24.04", search.getSearchQuery());
+
+        CliOptions bt = CliParser.parse(new String[]{
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "--files", "0,2-3",
+                "--seed",
+                "--seed-ratio", "1.5",
+                "--bt-max-down", "5M",
+                "--bt-max-up", "256K",
+                "--bt-proxy", "socks5://127.0.0.1:7897",
+                "--bt-port", "51413",
+                "--no-dht"
+        });
+        assertEquals("0,2-3", bt.getBtFiles());
+        assertTrue(bt.isBtSeed());
+        assertEquals(1.5, bt.getBtSeedRatio(), 0.001);
+        assertEquals(5120, bt.getBtMaxDownKBps());
+        assertEquals(256, bt.getBtMaxUpKBps());
+        assertEquals("socks5://127.0.0.1:7897", bt.getBtProxy());
+        assertEquals(51413, bt.getBtPort());
+        assertTrue(bt.isBtNoDht());
+    }
 }

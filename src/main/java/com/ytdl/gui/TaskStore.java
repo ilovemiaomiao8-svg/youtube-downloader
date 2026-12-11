@@ -56,14 +56,17 @@ public final class TaskStore {
                 DownloadTask.Status restoredStatus = parseStatus(r.status);
                 String stage = r.stageLabel;
                 // Any in-flight task from a previous session becomes PAUSED so the user can resume cleanly
-                if (restoredStatus == DownloadTask.Status.QUEUED
+                if (restoredStatus == DownloadTask.Status.SEEDING) {
+                    restoredStatus = DownloadTask.Status.COMPLETED;
+                    stage = "下载完成（已停止做种）";
+                } else if (restoredStatus == DownloadTask.Status.QUEUED
                         || restoredStatus == DownloadTask.Status.PARSING
                         || restoredStatus == DownloadTask.Status.DOWNLOADING
                         || restoredStatus == DownloadTask.Status.MUXING) {
                     restoredStatus = DownloadTask.Status.PAUSED;
                     stage = "已保存断点，点击继续下载";
                 }
-                result.add(new DownloadTask(
+                DownloadTask task = new DownloadTask(
                         r.id,
                         r.url,
                         r.title,
@@ -81,7 +84,11 @@ public final class TaskStore {
                         r.errorMessage,
                         r.downloadedBytes > 0 && restoredStatus == DownloadTask.Status.PAUSED,
                         r.createdAtMs
-                ));
+                );
+                task.setBtSelectedFiles(r.btSelectedFiles);
+                task.setBtInfoHash(r.btInfoHash);
+                task.setTotalUploadedBytes(r.totalUploadedBytes);
+                result.add(task);
             }
         } catch (Exception ignored) {
         }
@@ -111,6 +118,9 @@ public final class TaskStore {
             r.totalBytes = t.getTotalBytes();
             r.errorMessage = t.getErrorMessage();
             r.createdAtMs = t.getCreatedAtMs();
+            r.btSelectedFiles = t.getBtSelectedFiles();
+            r.btInfoHash = t.getBtInfoHash();
+            r.totalUploadedBytes = t.getTotalUploadedBytes();
             records.add(r);
         }
         try {
@@ -158,5 +168,8 @@ public final class TaskStore {
         long totalBytes;
         String errorMessage;
         long createdAtMs;
+        String btSelectedFiles;
+        String btInfoHash;
+        long totalUploadedBytes;
     }
 }

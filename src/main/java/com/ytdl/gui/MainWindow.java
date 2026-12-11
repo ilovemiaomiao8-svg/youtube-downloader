@@ -2,6 +2,8 @@ package com.ytdl.gui;
 
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
+import com.ytdl.bt.BtInputParser;
+import com.ytdl.bt.TorrentMetadata;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
 import com.ytdl.util.FormatUtils;
@@ -20,6 +22,8 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.TransferHandler;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -40,6 +44,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,6 +59,7 @@ public final class MainWindow extends JFrame {
         ALL_TASKS,
         ACTIVE_TASKS,
         COMPLETED_TASKS,
+        TORRENT_SEARCH,
         LOGS,
         SETTINGS
     }
@@ -81,6 +87,7 @@ public final class MainWindow extends JFrame {
     private final Theme.SidebarNavItem navAllBtn;
     private final Theme.SidebarNavItem navActiveBtn;
     private final Theme.SidebarNavItem navCompletedBtn;
+    private final Theme.SidebarNavItem navSearchBtn;
     private final Theme.SidebarNavItem navLogsBtn;
     private final Theme.SidebarNavItem navSettingsBtn;
 
@@ -115,13 +122,16 @@ public final class MainWindow extends JFrame {
     private final Map<String, TaskCardPanel> cardMap = new LinkedHashMap<String, TaskCardPanel>();
     private final Set<String> dirtyTaskIds = ConcurrentHashMap.newKeySet();
 
-    // Logs & Settings pages
+    // Search, Logs & Settings pages
+    private final TorrentSearchPanel torrentSearchPanel;
     private final JTextArea logArea;
     private final SettingsPanel settingsPanel;
 
     private volatile VideoInfo currentParsedInfo;
+    private volatile TorrentMetadata currentParsedTorrent;
     private volatile String currentParsedUrl;
     private volatile String customFormatSpec;
+    private volatile String customBtFilesSpec;
     private final Timer uiRefreshTimer;
 
     public MainWindow(CliOptions initialCliOptions) {
@@ -193,12 +203,16 @@ public final class MainWindow extends JFrame {
         navList.add(sidebarSectionLabel("工作台"));
         navList.add(Box.createVerticalStrut(6));
 
+        navSearchBtn = new Theme.SidebarNavItem("种子搜索", Icons.search(15, Theme.TEXT_SECONDARY));
         navLogsBtn = new Theme.SidebarNavItem("活动日志", Icons.terminal(15, Theme.TEXT_SECONDARY));
         navSettingsBtn = new Theme.SidebarNavItem("偏好设置", Icons.sliders(15, Theme.TEXT_SECONDARY));
 
+        navSearchBtn.addActionListener(e -> switchPage(NavPage.TORRENT_SEARCH));
         navLogsBtn.addActionListener(e -> switchPage(NavPage.LOGS));
         navSettingsBtn.addActionListener(e -> switchPage(NavPage.SETTINGS));
 
+        navList.add(navSearchBtn);
+        navList.add(Box.createVerticalStrut(3));
         navList.add(navLogsBtn);
         navList.add(Box.createVerticalStrut(3));
         navList.add(navSettingsBtn);
@@ -322,7 +336,7 @@ public final class MainWindow extends JFrame {
         composerCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 114));
 
         // Composer input line (borderless inside card)
-        urlField = new Theme.PlaceholderTextField("粘贴 YouTube / Bilibili 视频链接、BV号或视频 ID，按 Enter 解析...");
+        urlField = new Theme.PlaceholderTextField("粘贴 YouTube / Bilibili 链接、磁力链接、InfoHash 或拖入 .torrent 文件，按 Enter 解析...");
         urlField.setFont(Theme.FONT_BODY);
         urlField.setForeground(Theme.TEXT_PRIMARY);
         urlField.setBackground(Theme.BG_CARD);
@@ -368,6 +382,12 @@ public final class MainWindow extends JFrame {
         customFmtBtn.setMargin(new Insets(5, 10, 5, 10));
         customFmtBtn.addActionListener(e -> openFormatPicker());
 
+        Theme.ModernButton openTorrentBtn = Theme.ModernButton.subtlePill("打开 .torrent");
+        openTorrentBtn.setIcon(Icons.torrent(13, Theme.PILL_VIOLET_FG));
+        openTorrentBtn.setIconTextGap(6);
+        openTorrentBtn.setMargin(new Insets(5, 10, 5, 10));
+        openTorrentBtn.addActionListener(e -> chooseTorrentFileAndParse());
+
         outputDirChipBtn = Theme.ModernButton.subtlePill("");
         outputDirChipBtn.setIcon(Icons.folder(13, Theme.TEXT_MUTED));
         outputDirChipBtn.setIconTextGap(6);
@@ -377,6 +397,7 @@ public final class MainWindow extends JFrame {
 
         composerLeft.add(qualityCombo);
         composerLeft.add(customFmtBtn);
+        composerLeft.add(openTorrentBtn);
         composerLeft.add(outputDirChipBtn);
 
         JPanel composerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
@@ -487,6 +508,22 @@ public final class MainWindow extends JFrame {
 
         workspaceHost.add(downloadsPage, "DOWNLOADS");
 
+        // --- Page A2: Torrent Search Workspace ---
+        torrentSearchPanel = new TorrentSearchPanel(
+                config,
+                result -> {
+                    taskManager.enqueueBt(result.getMagnetUri(), null, null, config.getOutputDir());
+                    switchPage(NavPage.ALL_TASKS);
+                },
+                result -> {
+                    switchPage(NavPage.ALL_TASKS);
+                    urlField.setText(result.getMagnetUri());
+                    parseCurrentUrl();
+                },
+                this::appendLog
+        );
+        workspaceHost.add(torrentSearchPanel, "SEARCH");
+
         // --- Page B: Full-Height Activity Log Terminal ---
         JPanel logsPage = new JPanel(new BorderLayout(0, 14));
         logsPage.setBackground(Theme.BG_CANVAS);
@@ -534,6 +571,8 @@ public final class MainWindow extends JFrame {
         workspaceHost.add(settingsPanel, "SETTINGS");
 
         root.add(workspaceHost, BorderLayout.CENTER);
+        installTorrentDropHandler(root);
+        installTorrentDropHandler(urlField);
         setContentPane(root);
 
         // ==================================================================
@@ -563,9 +602,28 @@ public final class MainWindow extends JFrame {
             @Override
             public void windowClosing(WindowEvent e) {
                 uiRefreshTimer.stop();
-                taskManager.shutdown();
+                setVisible(false);
                 dispose();
-                System.exit(0);
+                Thread shutdownThread = new Thread(() -> {
+                    try {
+                        taskManager.shutdown();
+                    } catch (Exception ignored) {
+                    }
+                    System.exit(0);
+                }, "ytdl-gui-shutdown");
+                shutdownThread.setDaemon(true);
+                shutdownThread.start();
+
+                // Hard watchdog so a stalled native libtorrent socket/DNS teardown can never hang exit
+                Thread watchdog = new Thread(() -> {
+                    try {
+                        Thread.sleep(2500L);
+                    } catch (InterruptedException ignored) {
+                    }
+                    Runtime.getRuntime().halt(0);
+                }, "ytdl-gui-exit-watchdog");
+                watchdog.setDaemon(true);
+                watchdog.start();
             }
         });
 
@@ -593,10 +651,13 @@ public final class MainWindow extends JFrame {
         navAllBtn.setActive(page == NavPage.ALL_TASKS);
         navActiveBtn.setActive(page == NavPage.ACTIVE_TASKS);
         navCompletedBtn.setActive(page == NavPage.COMPLETED_TASKS);
+        navSearchBtn.setActive(page == NavPage.TORRENT_SEARCH);
         navLogsBtn.setActive(page == NavPage.LOGS);
         navSettingsBtn.setActive(page == NavPage.SETTINGS);
 
-        if (page == NavPage.LOGS) {
+        if (page == NavPage.TORRENT_SEARCH) {
+            workspaceCards.show(workspaceHost, "SEARCH");
+        } else if (page == NavPage.LOGS) {
             workspaceCards.show(workspaceHost, "LOGS");
         } else if (page == NavPage.SETTINGS) {
             settingsPanel.syncFromConfig();
@@ -658,31 +719,52 @@ public final class MainWindow extends JFrame {
     private void parseCurrentUrl() {
         final String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入 YouTube 或 Bilibili 视频链接 / BV号。",
+            JOptionPane.showMessageDialog(this, "请先输入 YouTube / Bilibili 视频链接，或磁力链接 / .torrent 路径 / InfoHash。",
                     "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
 
+        final boolean isBt = BtInputParser.isBtInput(rawUrl);
         parseBtn.setEnabled(false);
-        parseBtn.setText("解析中...");
+        parseBtn.setText(isBt ? "解析种子..." : "解析中...");
         quickDownloadBtn.setEnabled(false);
-        appendLog("开始解析视频: " + rawUrl);
+        appendLog(isBt ? ("开始解析 BT 种子: " + rawUrl) : ("开始解析视频: " + rawUrl));
 
         Thread t = new Thread(() -> {
             try {
-                DownloadService svc = taskManager.createService();
-                VideoInfo info = svc.fetchInfoWithoutPrompt(rawUrl);
-                SwingUtilities.invokeLater(() -> {
-                    currentParsedInfo = info;
-                    currentParsedUrl = rawUrl;
-                    customFormatSpec = null;
-                    updateCustomFormatButton();
-                    showVideoPreview(info);
-                    parseBtn.setEnabled(true);
-                    parseBtn.setText("解析");
-                    quickDownloadBtn.setEnabled(true);
-                    appendLog("解析成功: " + info.getTitle() + " (" + info.getFormats().size() + " 个可用流)");
-                });
+                if (isBt) {
+                    TorrentMetadata meta = taskManager.fetchBtMetadata(rawUrl);
+                    SwingUtilities.invokeLater(() -> {
+                        currentParsedInfo = null;
+                        currentParsedTorrent = meta;
+                        currentParsedUrl = rawUrl;
+                        customFormatSpec = null;
+                        customBtFilesSpec = null;
+                        updateCustomFormatButton();
+                        showTorrentPreview(meta);
+                        parseBtn.setEnabled(true);
+                        parseBtn.setText("解析");
+                        quickDownloadBtn.setEnabled(true);
+                        appendLog("BT 种子解析成功: " + meta.getName() + " (" + meta.getNonPadFileCount()
+                                + " 个文件, " + FormatUtils.formatBytes(meta.getTotalSize()) + ")");
+                    });
+                } else {
+                    DownloadService svc = taskManager.createService();
+                    VideoInfo info = svc.fetchInfoWithoutPrompt(rawUrl);
+                    SwingUtilities.invokeLater(() -> {
+                        currentParsedTorrent = null;
+                        currentParsedInfo = info;
+                        currentParsedUrl = rawUrl;
+                        customFormatSpec = null;
+                        customBtFilesSpec = null;
+                        updateCustomFormatButton();
+                        showVideoPreview(info);
+                        parseBtn.setEnabled(true);
+                        parseBtn.setText("解析");
+                        quickDownloadBtn.setEnabled(true);
+                        appendLog("解析成功: " + info.getTitle() + " (" + info.getFormats().size() + " 个可用流)");
+                    });
+                }
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> {
                     parseBtn.setEnabled(true);
@@ -690,13 +772,79 @@ public final class MainWindow extends JFrame {
                     quickDownloadBtn.setEnabled(true);
                     String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                     appendLog("解析失败: " + msg);
-                    JOptionPane.showMessageDialog(MainWindow.this, "解析视频失败:\n" + msg,
+                    JOptionPane.showMessageDialog(MainWindow.this, "解析失败:\n" + msg,
                             "解析失败", JOptionPane.ERROR_MESSAGE);
                 });
             }
         }, "ytdl-gui-parse");
         t.setDaemon(true);
         t.start();
+    }
+
+    private void showTorrentPreview(TorrentMetadata meta) {
+        previewTitleLabel.setText("[BT] " + meta.getName());
+        String hashShort = meta.getInfoHashHex().length() > 16
+                ? meta.getInfoHashHex().substring(0, 16) + "..."
+                : meta.getInfoHashHex();
+        String metaLine = "体积: " + FormatUtils.formatBytes(meta.getTotalSize())
+                + "   ·   文件数: " + meta.getNonPadFileCount() + " 个"
+                + "   ·   分片: " + meta.getNumPieces()
+                + "   ·   Hash: " + hashShort;
+        previewMetaLabel.setText(metaLine);
+        biliNoticeBar.setVisible(false);
+        previewCard.setVisible(true);
+        revalidate();
+        repaint();
+    }
+
+    private void chooseTorrentFileAndParse() {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle("选择 .torrent 种子文件");
+        fc.setFileSelectionMode(JFileChooser.FILES_ONLY);
+        fc.setFileFilter(new FileNameExtensionFilter("BitTorrent 种子文件 (*.torrent)", "torrent"));
+        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
+            urlField.setText(fc.getSelectedFile().getAbsolutePath());
+            parseCurrentUrl();
+        }
+    }
+
+    private void installTorrentDropHandler(javax.swing.JComponent target) {
+        target.setTransferHandler(new TransferHandler() {
+            @Override
+            public boolean canImport(TransferSupport support) {
+                return support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+                        || support.isDataFlavorSupported(DataFlavor.stringFlavor);
+            }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public boolean importData(TransferSupport support) {
+                try {
+                    if (support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                        List<File> files = (List<File>) support.getTransferable()
+                                .getTransferData(DataFlavor.javaFileListFlavor);
+                        if (files != null) {
+                            for (File f : files) {
+                                if (f != null && f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".torrent")) {
+                                    switchPage(NavPage.ALL_TASKS);
+                                    urlField.setText(f.getAbsolutePath());
+                                    parseCurrentUrl();
+                                    return true;
+                                }
+                            }
+                        }
+                    } else if (support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+                        String text = (String) support.getTransferable().getTransferData(DataFlavor.stringFlavor);
+                        if (text != null && !text.trim().isEmpty()) {
+                            urlField.setText(text.trim());
+                            return true;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                return false;
+            }
+        });
     }
 
     private void showVideoPreview(VideoInfo info) {
@@ -722,42 +870,63 @@ public final class MainWindow extends JFrame {
     private void quickDownload() {
         String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入视频链接或视频 ID。", "提示", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, "请先输入视频链接、磁力链接、InfoHash 或选择 .torrent 文件。",
+                    "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        VideoInfo matchedInfo = rawUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
-        String formatSpec = (matchedInfo != null) ? customFormatSpec : null;
-        String quality = getSelectedQualityValue();
-
-        taskManager.enqueue(rawUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
-        urlField.setText("");
-        previewCard.setVisible(false);
-        currentParsedInfo = null;
-        currentParsedUrl = null;
-        customFormatSpec = null;
-        updateCustomFormatButton();
+        if (BtInputParser.isBtInput(rawUrl)) {
+            TorrentMetadata matchedMeta = rawUrl.equals(currentParsedUrl) ? currentParsedTorrent : null;
+            String filesSpec = (matchedMeta != null) ? customBtFilesSpec : null;
+            taskManager.enqueueBt(rawUrl, matchedMeta, filesSpec, config.getOutputDir());
+        } else {
+            VideoInfo matchedInfo = rawUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
+            String formatSpec = (matchedInfo != null) ? customFormatSpec : null;
+            String quality = getSelectedQualityValue();
+            taskManager.enqueue(rawUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
+        }
+        clearComposerPreviewState();
         if (currentPage == NavPage.COMPLETED_TASKS) {
             switchPage(NavPage.ALL_TASKS);
         }
     }
 
     private void enqueueParsedVideo() {
+        if (currentParsedTorrent != null && currentParsedUrl != null) {
+            taskManager.enqueueBt(currentParsedUrl, currentParsedTorrent, customBtFilesSpec, config.getOutputDir());
+            clearComposerPreviewState();
+            return;
+        }
         if (currentParsedInfo == null || currentParsedUrl == null) {
             quickDownload();
             return;
         }
         taskManager.enqueue(currentParsedUrl, currentParsedInfo, getSelectedQualityValue(), customFormatSpec, config.getOutputDir());
+        clearComposerPreviewState();
+    }
+
+    private void clearComposerPreviewState() {
         previewCard.setVisible(false);
         urlField.setText("");
         currentParsedInfo = null;
+        currentParsedTorrent = null;
         currentParsedUrl = null;
         customFormatSpec = null;
+        customBtFilesSpec = null;
         updateCustomFormatButton();
     }
 
     private void openFormatPicker() {
+        if (currentParsedTorrent != null) {
+            TorrentFilePickerDialog dlg = new TorrentFilePickerDialog(this, currentParsedTorrent, customBtFilesSpec);
+            dlg.setVisible(true);
+            if (dlg.isConfirmed()) {
+                customBtFilesSpec = dlg.getSelectedFilesSpec();
+                updateCustomFormatButton();
+            }
+            return;
+        }
         if (currentParsedInfo == null) {
-            JOptionPane.showMessageDialog(this, "请先点击「解析」，再选择自定义音视频流格式。",
+            JOptionPane.showMessageDialog(this, "请先点击「解析」（或打开 .torrent），再自选音视频流或种子文件。",
                     "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
@@ -775,7 +944,16 @@ public final class MainWindow extends JFrame {
     }
 
     private void updateCustomFormatButton() {
-        if (customFormatSpec != null && !customFormatSpec.isEmpty()) {
+        if (currentParsedTorrent != null) {
+            if (customBtFilesSpec != null && !customBtFilesSpec.isEmpty()) {
+                int count = customBtFilesSpec.split(",").length;
+                customFmtBtn.setText("已选 " + count + " 个文件");
+                customFmtBtn.setPalette(Theme.PILL_VIOLET_BG, Theme.PILL_VIOLET_BG, Theme.PILL_VIOLET_FG, Theme.ACCENT_VIOLET);
+            } else {
+                customFmtBtn.setText("自选种子文件");
+                customFmtBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+            }
+        } else if (customFormatSpec != null && !customFormatSpec.isEmpty()) {
             customFmtBtn.setText("流: " + customFormatSpec);
             customFmtBtn.setPalette(Theme.PILL_BLUE_BG, Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG, Theme.BORDER_FOCUS);
         } else {
@@ -870,8 +1048,8 @@ public final class MainWindow extends JFrame {
             emptyWrap.setBorder(BorderFactory.createEmptyBorder(72, 20, 72, 20));
             String headline = currentPage == NavPage.COMPLETED_TASKS ? "尚无已完成的下载" : "开始你的高速下载";
             String desc = currentPage == NavPage.COMPLETED_TASKS
-                    ? "完成的视频任务将会展示在这里，点击即可快速打开所在文件夹"
-                    : "在上方输入框粘贴 YouTube 或 Bilibili 链接 · 多线程 NIO 并行写入 · 随时暂停与断点续传";
+                    ? "完成的视频或 BT 任务将会展示在这里，点击即可快速打开所在文件夹"
+                    : "粘贴 YouTube / Bilibili / 磁力链接 / InfoHash，或拖入 .torrent 文件 · 随时暂停与断点续传";
             JLabel emptyLbl = new JLabel(
                     "<html><center>"
                             + "<div style='font-size:15px;color:#E2E8F0;font-weight:bold;'>" + headline + "</div>"
@@ -894,6 +1072,25 @@ public final class MainWindow extends JFrame {
 
                 @Override
                 public void onRemove(DownloadTask task) {
+                    if (task.isBtTask()) {
+                        Object[] choices = {"仅移除记录（保留文件）", "移除并删除已下载文件", "取消"};
+                        int pick = JOptionPane.showOptionDialog(
+                                MainWindow.this,
+                                "确定要移除 BT 任务「" + task.getTitle() + "」吗？\n内部断点元数据会自动清理，请选择是否同时删除本地已下载数据：",
+                                "移除 BT 任务",
+                                JOptionPane.YES_NO_CANCEL_OPTION,
+                                JOptionPane.QUESTION_MESSAGE,
+                                null,
+                                choices,
+                                choices[0]
+                        );
+                        if (pick == 0) {
+                            taskManager.removeTask(task, false);
+                        } else if (pick == 1) {
+                            taskManager.removeTask(task, true);
+                        }
+                        return;
+                    }
                     boolean deletePartial = task.getStatus() != DownloadTask.Status.COMPLETED;
                     taskManager.removeTask(task, deletePartial);
                 }
@@ -939,7 +1136,8 @@ public final class MainWindow extends JFrame {
         int activeOrPaused = 0;
         int completed = 0;
         int running = 0;
-        double speed = 0.0;
+        double downSpeed = 0.0;
+        double upSpeed = 0.0;
 
         for (DownloadTask t : allTasks) {
             if (t.getStatus() == DownloadTask.Status.COMPLETED) {
@@ -951,7 +1149,10 @@ public final class MainWindow extends JFrame {
                 running++;
             }
             if (t.getStatus() == DownloadTask.Status.DOWNLOADING) {
-                speed += t.getSpeedBytesPerSec();
+                downSpeed += t.getSpeedBytesPerSec();
+                upSpeed += t.getUploadSpeedBytesPerSec();
+            } else if (t.getStatus() == DownloadTask.Status.SEEDING) {
+                upSpeed += t.getUploadSpeedBytesPerSec();
             }
         }
 
@@ -960,15 +1161,19 @@ public final class MainWindow extends JFrame {
         navCompletedBtn.setBadgeText(completed > 0 ? String.valueOf(completed) : null);
 
         if (running > 0) {
-            sidebarSpeedValue.setText(FormatUtils.formatSpeed(speed));
+            String speedText = upSpeed > 1.0
+                    ? ("↓ " + FormatUtils.formatSpeed(downSpeed) + " · ↑ " + FormatUtils.formatSpeed(upSpeed))
+                    : FormatUtils.formatSpeed(downSpeed);
+            sidebarSpeedValue.setText(speedText);
             sidebarSpeedValue.setForeground(Theme.ACCENT_CYAN);
-            sidebarActiveHint.setText("正在运行 " + running + " 个任务 · " + config.getThreads() + " 线程");
+            sidebarActiveHint.setText("正在运行 " + running + " 个任务 · 上传上限 "
+                    + (config.getBt().getMaxUploadRateKBps() > 0 ? config.getBt().getMaxUploadRateKBps() + " KB/s" : "不限"));
         } else {
             sidebarSpeedValue.setText("空闲 · 0 B/s");
             sidebarSpeedValue.setForeground(Theme.TEXT_SECONDARY);
             sidebarActiveHint.setText(activeOrPaused > 0
                     ? (activeOrPaused + " 个已暂停任务可续传")
-                    : "断点续传已就绪");
+                    : "断点续传与护盘限速已就绪");
         }
     }
 
