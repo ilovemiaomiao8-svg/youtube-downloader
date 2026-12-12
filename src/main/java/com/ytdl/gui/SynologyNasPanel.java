@@ -3,6 +3,7 @@ package com.ytdl.gui;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.NasRemoteEntry;
+import com.ytdl.nas.NasVolumeInfo;
 import com.ytdl.nas.SynologyPathUtil;
 import com.ytdl.nas.dsm.SynologyApiException;
 import com.ytdl.nas.dsm.SynologyDownloadStationClient;
@@ -18,6 +19,7 @@ import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.TableColumn;
@@ -63,6 +65,8 @@ public final class SynologyNasPanel extends VBox {
     private final Consumer<String> onLog;
 
     private final Theme.PillBadge connectionBadge;
+    private final Theme.PillBadge volumeBadge;
+    private final ComboBox<String> profileSwitchCombo;
     private final Button tabFilesBtn;
     private final Button tabDsBtn;
     private final VBox filesTab;
@@ -125,13 +129,34 @@ public final class SynologyNasPanel extends VBox {
         HBox.setHgrow(headerSpacer, Priority.ALWAYS);
 
         connectionBadge = new Theme.PillBadge(I18n.t("nas.badge.unconfigured"), "pill-slate");
+        volumeBadge = new Theme.PillBadge("", "pill-blue");
+        volumeBadge.setVisible(false);
+        volumeBadge.setManaged(false);
+
+        profileSwitchCombo = new ComboBox<>();
+        profileSwitchCombo.getStyleClass().add("dark-combo");
+        profileSwitchCombo.setPrefWidth(148);
+        profileSwitchCombo.setOnAction(e -> {
+            String picked = profileSwitchCombo.getSelectionModel().getSelectedItem();
+            if (picked != null && !picked.equals(config.getNas().getProfileName())
+                    && config.switchNasProfile(picked)) {
+                config.save();
+                taskManager.getNasFileService().resetSession();
+                refreshHeaderFromConfig();
+                if (workspaceVisible && config.getNas().isConfigured()) {
+                    loadRemoteDirectory("/");
+                    refreshVolumeBadgeAsync();
+                }
+            }
+        });
+
         Button settingsBtn = Theme.secondaryButton(I18n.t("nas.btn.settings"));
         settingsBtn.setOnAction(e -> {
             if (onOpenSettings != null) {
                 onOpenSettings.run();
             }
         });
-        header.getChildren().addAll(titleStack, headerSpacer, connectionBadge, settingsBtn);
+        header.getChildren().addAll(titleStack, headerSpacer, profileSwitchCombo, volumeBadge, connectionBadge, settingsBtn);
 
         HBox tabBar = new HBox(8);
         tabBar.setAlignment(Pos.CENTER_LEFT);
@@ -397,6 +422,7 @@ public final class SynologyNasPanel extends VBox {
             return;
         }
         if (config.getNas().isConfigured() && config.getNas().getProtocol() != NasConfig.NasProtocol.SMB_STAGING) {
+            refreshVolumeBadgeAsync();
             if (TAB_FILES.equals(activeTab)) {
                 loadRemoteDirectory(currentRemotePath);
             } else {
@@ -410,6 +436,23 @@ public final class SynologyNasPanel extends VBox {
 
     public void refreshHeaderFromConfig() {
         NasConfig nas = config.getNas();
+        List<String> profileNames = new ArrayList<>();
+        for (NasConfig p : config.getNasProfiles()) {
+            if (p != null && !profileNames.contains(p.getProfileName())) {
+                profileNames.add(p.getProfileName());
+            }
+        }
+        if (nas != null && !profileNames.contains(nas.getProfileName())) {
+            profileNames.add(0, nas.getProfileName());
+        }
+        boolean showProfiles = profileNames.size() > 1;
+        profileSwitchCombo.setVisible(showProfiles);
+        profileSwitchCombo.setManaged(showProfiles);
+        if (showProfiles) {
+            profileSwitchCombo.setItems(FXCollections.observableArrayList(profileNames));
+            profileSwitchCombo.getSelectionModel().select(nas != null ? nas.getProfileName() : profileNames.get(0));
+        }
+
         if (nas != null && nas.isConfigured()) {
             String proto = nas.getProtocol() == NasConfig.NasProtocol.WEBDAV
                     ? "WebDAV"
@@ -421,7 +464,37 @@ public final class SynologyNasPanel extends VBox {
             }
         } else {
             connectionBadge.update(I18n.t("nas.badge.unconfigured"), "pill-slate");
+            volumeBadge.setVisible(false);
+            volumeBadge.setManaged(false);
         }
+    }
+
+    private void refreshVolumeBadgeAsync() {
+        NasConfig nas = config.getNas();
+        if (nas == null || !nas.isConfigured() || nas.getProtocol() != NasConfig.NasProtocol.DSM_API) {
+            volumeBadge.setVisible(false);
+            volumeBadge.setManaged(false);
+            return;
+        }
+        Thread t = new Thread(() -> {
+            NasVolumeInfo vol = taskManager.getNasFileService().queryVolumeInfoForPath(
+                    nas, null, nas.getDefaultRemoteDir());
+            Platform.runLater(() -> {
+                if (vol != null && vol.hasCapacityData()) {
+                    volumeBadge.setVisible(true);
+                    volumeBadge.setManaged(true);
+                    String text = I18n.t("nas.badge.volume_free",
+                            FormatUtils.formatBytes(vol.getFreeBytes()),
+                            FormatUtils.formatBytes(vol.getTotalBytes()));
+                    volumeBadge.update(text, vol.isLowSpace() ? "pill-amber" : "pill-blue");
+                } else {
+                    volumeBadge.setVisible(false);
+                    volumeBadge.setManaged(false);
+                }
+            });
+        }, "ytdl-nas-volume-check");
+        t.setDaemon(true);
+        t.start();
     }
 
     public void prefillDownloadStationUrl(String rawUrl) {

@@ -13,6 +13,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Persistent user configuration for the desktop GUI, stored in ~/.ytdl/gui_config.json.
@@ -58,6 +61,7 @@ public final class GuiConfig {
     private String encryptedRpcToken = "";
     private BtConfig bt = new BtConfig();
     private NasConfig nas = new NasConfig();
+    private List<NasConfig> nasProfiles = new ArrayList<NasConfig>();
 
     public static File getDefaultConfigFile() {
         String home = System.getProperty("user.home", ".");
@@ -211,6 +215,14 @@ public final class GuiConfig {
             nas = new NasConfig();
         }
         nas.normalize();
+        if (nasProfiles == null) {
+            nasProfiles = new ArrayList<NasConfig>();
+        }
+        for (NasConfig p : nasProfiles) {
+            if (p != null) {
+                p.normalize();
+            }
+        }
     }
 
     public String getOutputDir() {
@@ -419,5 +431,59 @@ public final class GuiConfig {
     public void setNas(NasConfig nas) {
         this.nas = nas != null ? nas : new NasConfig();
         this.nas.normalize();
+    }
+
+    public List<NasConfig> getNasProfiles() {
+        if (nasProfiles == null) {
+            nasProfiles = new ArrayList<NasConfig>();
+        }
+        return Collections.unmodifiableList(nasProfiles);
+    }
+
+    /**
+     * Saves or updates a named NAS profile snapshot (matching by {@code profileName}).
+     */
+    public void upsertNasProfile(NasConfig profile) {
+        if (profile == null) {
+            return;
+        }
+        NasConfig snap = profile.copy();
+        if (nasProfiles == null) {
+            nasProfiles = new ArrayList<NasConfig>();
+        }
+        for (int i = 0; i < nasProfiles.size(); i++) {
+            NasConfig existing = nasProfiles.get(i);
+            if (existing != null && snap.getProfileName().equalsIgnoreCase(existing.getProfileName())) {
+                nasProfiles.set(i, snap);
+                return;
+            }
+        }
+        nasProfiles.add(snap);
+    }
+
+    /**
+     * Switches the active {@link #nas} configuration to the saved profile with {@code profileName}.
+     * Returns {@code true} if the profile existed and became active.
+     */
+    public boolean switchNasProfile(String profileName) {
+        if (profileName == null || profileName.trim().isEmpty() || nasProfiles == null) {
+            return false;
+        }
+        String target = profileName.trim();
+        for (NasConfig p : nasProfiles) {
+            if (p != null && target.equalsIgnoreCase(p.getProfileName())) {
+                this.nas = p.copy();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean deleteNasProfile(String profileName) {
+        if (profileName == null || profileName.trim().isEmpty() || nasProfiles == null) {
+            return false;
+        }
+        String target = profileName.trim();
+        return nasProfiles.removeIf(p -> p != null && target.equalsIgnoreCase(p.getProfileName()));
     }
 }

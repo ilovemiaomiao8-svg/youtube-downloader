@@ -22,6 +22,7 @@ import com.ytdl.media.PlaylistExtractor;
 import com.ytdl.media.PlaylistInfo;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
+import com.ytdl.nas.NasRoutingRule;
 import com.ytdl.nas.SynologyPathUtil;
 import com.ytdl.nas.dsm.SynologyFileStationClient;
 import com.ytdl.nas.staging.NasSequentialTransfer;
@@ -2399,8 +2400,11 @@ public final class DownloadTaskManager {
         task.setDownloadPhaseCompleted(true);
         persistTasks();
 
-        String remoteDir = (task.getNasRemotePath() != null && !task.getNasRemotePath().trim().isEmpty())
+        String baseRemoteDir = (task.getNasRemotePath() != null && !task.getNasRemotePath().trim().isEmpty())
                 ? task.getNasRemotePath() : config.getNas().getDefaultRemoteDir();
+        String remoteDir = config.getNas().isAutoRouteByFileType()
+                ? NasRoutingRule.resolveDestinationDir(completedLocal, config.getNas().getRoutingRules(), baseRemoteDir)
+                : baseRemoteDir;
         boolean deleteLocal = task.isDeleteLocalAfterNasUpload() || config.getNas().isDeleteLocalAfterUpload();
         performRemoteNasUpload(task, completedLocal, remoteDir, deleteLocal, control);
         return true;
@@ -2466,5 +2470,17 @@ public final class DownloadTaskManager {
         persistTasks();
         fireTaskUpdated(task);
         fireLog("NAS 上传完成: " + uploaded.getRemotePath());
+
+        // Best-effort Emby / Jellyfin / Plex media library refresh notification
+        if (!uploaded.isSkipped()
+                && config.getNas().getMediaServerType() != com.ytdl.nas.MediaLibraryNotifier.ServerType.NONE) {
+            try {
+                if (nasFileService.notifyMediaLibraryIfConfigured(config.getNas(), null)) {
+                    fireLog("已通知 " + config.getNas().getMediaServerType().name() + " 自动刷新媒体库");
+                }
+            } catch (Exception ex) {
+                fireLog("通知媒体库刷新失败（不影响上传结果）: " + ex.getMessage());
+            }
+        }
     }
 }

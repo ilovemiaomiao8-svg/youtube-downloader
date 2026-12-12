@@ -13,6 +13,7 @@ import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasDownloadSpec;
 import com.ytdl.nas.NasRemoteEntry;
 import com.ytdl.nas.NasTransferProgressListener;
+import com.ytdl.nas.NasVolumeInfo;
 import com.ytdl.nas.SynologyPathUtil;
 import com.ytdl.nas.security.NasHttpFactory;
 import com.ytdl.nas.security.NasTlsException;
@@ -106,6 +107,51 @@ public final class SynologyFileStationClient {
             JsonObject data = authClient.invokeDsmJsonApi(
                     config, session, SynologyApiRegistry.API_FS_LIST, version, "list_share", params, false);
             return parseFileArray(data.getAsJsonArray("shares"), true);
+        });
+    }
+
+    /**
+     * Queries Synology shared folder volume free/total space via {@code additional=["volume_status"]}.
+     * Works for standard DSM user accounts without requiring administrator-only system APIs.
+     */
+    public List<NasVolumeInfo> listShareVolumes(NasConfig config, String passwordOverride) throws IOException {
+        return authClient.executeWithSessionRetry(config, passwordOverride, session -> {
+            int version = authClient.getRegistry().negotiateVersion(SynologyApiRegistry.API_FS_LIST, 2, 1);
+            Map<String, String> params = new LinkedHashMap<String, String>();
+            params.put("additional", "[\"volume_status\"]");
+            JsonObject data = authClient.invokeDsmJsonApi(
+                    config, session, SynologyApiRegistry.API_FS_LIST, version, "list_share", params, false);
+            List<NasVolumeInfo> out = new ArrayList<NasVolumeInfo>();
+            JsonArray shares = data != null && data.has("shares") && data.get("shares").isJsonArray()
+                    ? data.getAsJsonArray("shares") : null;
+            if (shares == null) {
+                return out;
+            }
+            for (JsonElement el : shares) {
+                if (el == null || !el.isJsonObject()) {
+                    continue;
+                }
+                JsonObject share = el.getAsJsonObject();
+                String path = share.has("path") && !share.get("path").isJsonNull()
+                        ? share.get("path").getAsString() : "";
+                if (path.isEmpty()) {
+                    continue;
+                }
+                JsonObject additional = share.has("additional") && share.get("additional").isJsonObject()
+                        ? share.getAsJsonObject("additional") : null;
+                JsonObject vol = additional != null && additional.has("volume_status") && additional.get("volume_status").isJsonObject()
+                        ? additional.getAsJsonObject("volume_status") : null;
+                if (vol != null) {
+                    long free = vol.has("freespace") && vol.get("freespace").isJsonPrimitive()
+                            ? vol.get("freespace").getAsLong() : 0L;
+                    long total = vol.has("totalspace") && vol.get("totalspace").isJsonPrimitive()
+                            ? vol.get("totalspace").getAsLong() : 0L;
+                    boolean ro = vol.has("readonly") && vol.get("readonly").isJsonPrimitive()
+                            && vol.get("readonly").getAsBoolean();
+                    out.add(new NasVolumeInfo(path, free, total, ro));
+                }
+            }
+            return out;
         });
     }
 

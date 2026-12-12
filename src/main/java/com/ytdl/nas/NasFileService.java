@@ -433,6 +433,50 @@ public final class NasFileService {
         downloadStationClient.deleteTask(config, passwordOverride, taskId, forceComplete);
     }
 
+    /**
+     * Queries available/total volume capacity for the shared folder matching {@code remotePath}
+     * (or the first share with volume status if no exact match). Returns {@code null} when unavailable.
+     */
+    public NasVolumeInfo queryVolumeInfoForPath(NasConfig config, String passwordOverride, String remotePath) {
+        if (config == null || !config.isConfigured() || config.getProtocol() != NasConfig.NasProtocol.DSM_API) {
+            return null;
+        }
+        try {
+            List<NasVolumeInfo> volumes = fileStationClient.listShareVolumes(config, passwordOverride);
+            if (volumes.isEmpty()) {
+                return null;
+            }
+            String normTarget = SynologyPathUtil.toFileStationPath(
+                    remotePath != null && !remotePath.trim().isEmpty() ? remotePath : config.getDefaultRemoteDir());
+            for (NasVolumeInfo v : volumes) {
+                if (v.hasCapacityData()
+                        && (normTarget.equalsIgnoreCase(v.getSharePath())
+                        || normTarget.toLowerCase(java.util.Locale.ROOT).startsWith(
+                                v.getSharePath().toLowerCase(java.util.Locale.ROOT) + "/"))) {
+                    return v;
+                }
+            }
+            for (NasVolumeInfo v : volumes) {
+                if (v.hasCapacityData()) {
+                    return v;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Triggers Emby / Jellyfin / Plex library refresh if configured on {@code config}.
+     */
+    public boolean notifyMediaLibraryIfConfigured(NasConfig config, String explicitTokenOverride) throws IOException {
+        if (config == null || config.getMediaServerType() == MediaLibraryNotifier.ServerType.NONE) {
+            return false;
+        }
+        MediaLibraryNotifier notifier = new MediaLibraryNotifier(secretStore);
+        return notifier.triggerRefresh(config, explicitTokenOverride);
+    }
+
     private static boolean containsSkippableSegment(Path relativePath) {
         for (Path part : relativePath) {
             String name = part.toString();

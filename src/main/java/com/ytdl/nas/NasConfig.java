@@ -75,6 +75,14 @@ public final class NasConfig {
     private RemoteConflictPolicy conflictPolicy = RemoteConflictPolicy.AUTO_RENAME;
     private int uploadRateLimitKBps = 0;
 
+    // Smart file-type routing & Media Library refresh (Phase 4)
+    private boolean autoRouteByFileType = false;
+    private List<NasRoutingRule> routingRules = new ArrayList<NasRoutingRule>();
+    private MediaLibraryNotifier.ServerType mediaServerType = MediaLibraryNotifier.ServerType.NONE;
+    private String mediaServerUrl = "";
+    private String encryptedMediaServerToken = "";
+    private String plexSectionId = "all";
+
     // SMB / UNC local staging settings (M1)
     private StagingMode stagingMode = StagingMode.AUTO;
     private String localStagingDir = "";
@@ -225,6 +233,27 @@ public final class NasConfig {
         }
         if (verifyAfterNasTransfer == null) {
             verifyAfterNasTransfer = VerifyMode.SIZE_ONLY;
+        }
+        if (routingRules == null) {
+            routingRules = new ArrayList<NasRoutingRule>();
+        }
+        if (mediaServerType == null) {
+            mediaServerType = MediaLibraryNotifier.ServerType.NONE;
+        }
+        if (mediaServerUrl == null) {
+            mediaServerUrl = "";
+        } else {
+            mediaServerUrl = mediaServerUrl.trim();
+        }
+        if (encryptedMediaServerToken == null) {
+            encryptedMediaServerToken = "";
+        } else {
+            encryptedMediaServerToken = encryptedMediaServerToken.trim();
+        }
+        if (plexSectionId == null || plexSectionId.trim().isEmpty()) {
+            plexSectionId = "all";
+        } else {
+            plexSectionId = plexSectionId.trim();
         }
     }
 
@@ -458,6 +487,110 @@ public final class NasConfig {
 
     public boolean isConfigured() {
         return enabled && host != null && !host.trim().isEmpty();
+    }
+
+    public boolean isAutoRouteByFileType() {
+        return autoRouteByFileType;
+    }
+
+    public void setAutoRouteByFileType(boolean autoRouteByFileType) {
+        this.autoRouteByFileType = autoRouteByFileType;
+    }
+
+    public List<NasRoutingRule> getRoutingRules() {
+        return routingRules != null
+                ? Collections.unmodifiableList(routingRules)
+                : Collections.<NasRoutingRule>emptyList();
+    }
+
+    public void setRoutingRules(List<NasRoutingRule> routingRules) {
+        this.routingRules = routingRules != null
+                ? new ArrayList<NasRoutingRule>(routingRules)
+                : new ArrayList<NasRoutingRule>();
+    }
+
+    public MediaLibraryNotifier.ServerType getMediaServerType() {
+        return mediaServerType != null ? mediaServerType : MediaLibraryNotifier.ServerType.NONE;
+    }
+
+    public void setMediaServerType(MediaLibraryNotifier.ServerType mediaServerType) {
+        this.mediaServerType = mediaServerType != null ? mediaServerType : MediaLibraryNotifier.ServerType.NONE;
+    }
+
+    public String getMediaServerUrl() {
+        return mediaServerUrl != null ? mediaServerUrl : "";
+    }
+
+    public void setMediaServerUrl(String mediaServerUrl) {
+        this.mediaServerUrl = mediaServerUrl != null ? mediaServerUrl.trim() : "";
+    }
+
+    public String getEncryptedMediaServerToken() {
+        return encryptedMediaServerToken != null ? encryptedMediaServerToken : "";
+    }
+
+    public void setEncryptedMediaServerToken(String encryptedMediaServerToken) {
+        this.encryptedMediaServerToken = encryptedMediaServerToken != null ? encryptedMediaServerToken.trim() : "";
+    }
+
+    public String getPlexSectionId() {
+        return (plexSectionId != null && !plexSectionId.trim().isEmpty()) ? plexSectionId.trim() : "all";
+    }
+
+    public void setPlexSectionId(String plexSectionId) {
+        this.plexSectionId = (plexSectionId != null && !plexSectionId.trim().isEmpty()) ? plexSectionId.trim() : "all";
+    }
+
+    /**
+     * Deep-copies this NAS configuration profile for multi-NAS profile switching.
+     */
+    public NasConfig copy() {
+        NasConfig c = new NasConfig();
+        c.enabled = this.enabled;
+        c.profileName = this.profileName;
+        c.host = this.host;
+        c.port = this.port;
+        c.useHttps = this.useHttps;
+        c.protocol = this.protocol;
+        c.webdavPort = this.webdavPort;
+        c.webdavBasePath = this.webdavBasePath;
+        c.username = this.username;
+        c.encryptedSecret = this.encryptedSecret;
+        c.encryptedWebdavSecret = this.encryptedWebdavSecret;
+        c.encryptedDeviceToken = this.encryptedDeviceToken;
+        c.deviceName = this.deviceName;
+        c.trustedCertSha256 = this.trustedCertSha256;
+        c.nasProxyUrl = this.nasProxyUrl;
+        c.defaultRemoteDir = this.defaultRemoteDir;
+        c.autoUploadAfterDownload = this.autoUploadAfterDownload;
+        c.deleteLocalAfterUpload = this.deleteLocalAfterUpload;
+        c.conflictPolicy = this.conflictPolicy;
+        c.uploadRateLimitKBps = this.uploadRateLimitKBps;
+        c.autoRouteByFileType = this.autoRouteByFileType;
+        List<NasRoutingRule> rulesCopy = new ArrayList<NasRoutingRule>();
+        if (this.routingRules != null) {
+            for (NasRoutingRule r : this.routingRules) {
+                if (r != null) {
+                    rulesCopy.add(new NasRoutingRule(r.getExtensions(), r.getRemoteDir()));
+                }
+            }
+        }
+        c.routingRules = rulesCopy;
+        c.mediaServerType = this.mediaServerType;
+        c.mediaServerUrl = this.mediaServerUrl;
+        c.encryptedMediaServerToken = this.encryptedMediaServerToken;
+        c.plexSectionId = this.plexSectionId;
+        c.stagingMode = this.stagingMode;
+        c.localStagingDir = this.localStagingDir;
+        c.smbTargetDir = this.smbTargetDir;
+        c.additionalNasPaths = this.additionalNasPaths != null
+                ? new ArrayList<String>(this.additionalNasPaths) : new ArrayList<String>();
+        c.synologyEncryptedMode = this.synologyEncryptedMode;
+        c.maxConcurrentNasTransfers = this.maxConcurrentNasTransfers;
+        c.nasTransferBufferKB = this.nasTransferBufferKB;
+        c.verifyAfterNasTransfer = this.verifyAfterNasTransfer;
+        c.normalize();
+        return c;
     }
 
     public static boolean isDefaultStagingFile(File dir) {

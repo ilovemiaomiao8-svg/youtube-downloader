@@ -5,8 +5,10 @@ import com.ytdl.bilibili.BilibiliSessionStore;
 import com.ytdl.bt.BtConfig;
 import com.ytdl.cli.CliParser;
 import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.nas.MediaLibraryNotifier;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
+import com.ytdl.nas.NasRoutingRule;
 import com.ytdl.nas.dsm.SynologyApiException;
 import com.ytdl.nas.security.NasTlsException;
 import com.ytdl.rpc.LocalRpcServer;
@@ -94,6 +96,8 @@ public final class SettingsPanel extends VBox {
     private final TextArea btExtraTrackersArea;
 
     // Synology NAS
+    private final ComboBox<String> nasProfileCombo;
+    private final TextField nasProfileNameField;
     private final CheckBox nasEnabledCheck;
     private final ComboBox<String> nasProtocolCombo;
     private final TextField nasHostField;
@@ -112,6 +116,12 @@ public final class SettingsPanel extends VBox {
     private final ComboBox<String> nasStagingModeCombo;
     private final TextField nasStagingDirField;
     private final CheckBox nasEncrypted143Check;
+    private final CheckBox nasAutoRouteCheck;
+    private final TextArea nasRoutingRulesArea;
+    private final ComboBox<String> nasMediaTypeCombo;
+    private final TextField nasMediaUrlField;
+    private final PasswordField nasMediaTokenField;
+    private final Label nasMediaStatusLabel;
     private boolean nasClearSavedSecret = false;
     private String nasPendingTrustedCertSha256 = "";
 
@@ -350,6 +360,33 @@ public final class SettingsPanel extends VBox {
         GridPane nasGrid = createFormGrid();
         r = 0;
 
+        nasProfileCombo = new ComboBox<>();
+        nasProfileCombo.getStyleClass().add("dark-combo");
+        nasProfileCombo.setPrefWidth(165);
+        nasProfileNameField = Theme.createDarkTextField(I18n.t("settings.nas.profile_placeholder"));
+        nasProfileNameField.setText(nasCfg.getProfileName());
+        nasProfileNameField.setPrefWidth(160);
+        Button saveProfileBtn = Theme.secondaryButton(I18n.t("settings.nas.profile_save"));
+        saveProfileBtn.setOnAction(e -> saveCurrentAsNasProfile());
+        Button deleteProfileBtn = Theme.dangerGhostButton(I18n.t("settings.nas.profile_delete"));
+        deleteProfileBtn.setOnAction(e -> deleteSelectedNasProfile());
+        refreshNasProfileCombo();
+        nasProfileCombo.setOnAction(e -> {
+            String picked = nasProfileCombo.getSelectionModel().getSelectedItem();
+            if (picked != null && !picked.equals(config.getNas().getProfileName())
+                    && config.switchNasProfile(picked)) {
+                config.save();
+                taskManager.getNasFileService().resetSession();
+                syncFromConfig();
+                if (onSavedCallback != null) {
+                    onSavedCallback.run();
+                }
+            }
+        });
+        FlowPane profileRow = createInlineFlow();
+        profileRow.getChildren().addAll(nasProfileCombo, nasProfileNameField, saveProfileBtn, deleteProfileBtn);
+        addRow(nasGrid, r++, I18n.t("settings.nas.profile_label"), profileRow);
+
         nasEnabledCheck = new CheckBox(I18n.t("settings.nas.enable_check"));
         nasEnabledCheck.setSelected(nasCfg.isEnabled());
         addRow(nasGrid, r++, I18n.t("settings.nas.enable_label"), nasEnabledCheck);
@@ -500,6 +537,50 @@ public final class SettingsPanel extends VBox {
         nasEncrypted143Check = new CheckBox(I18n.t("settings.nas.enc_check"));
         nasEncrypted143Check.setSelected(nasCfg.isSynologyEncryptedMode());
         addRow(nasGrid, r++, I18n.t("settings.nas.enc_label"), nasEncrypted143Check);
+
+        nasAutoRouteCheck = new CheckBox(I18n.t("settings.nas.route_check"));
+        nasAutoRouteCheck.setSelected(nasCfg.isAutoRouteByFileType());
+        String initialRulesText = nasCfg.getRoutingRules().isEmpty()
+                ? NasRoutingRule.formatRulesText(NasRoutingRule.defaultRules())
+                : NasRoutingRule.formatRulesText(nasCfg.getRoutingRules());
+        nasRoutingRulesArea = new TextArea(initialRulesText);
+        nasRoutingRulesArea.setPrefRowCount(3);
+        nasRoutingRulesArea.setMaxHeight(78);
+        nasRoutingRulesArea.getStyleClass().add("mono-text");
+        nasRoutingRulesArea.setStyle("-fx-control-inner-background: #0E131B; -fx-border-color: #293345; -fx-border-radius: 8px;");
+        VBox routeBox = new VBox(6, nasAutoRouteCheck, nasRoutingRulesArea);
+        addRow(nasGrid, r++, I18n.t("settings.nas.route_label"), routeBox);
+
+        nasMediaTypeCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.nas.media_none"),
+                "Jellyfin",
+                "Emby",
+                "Plex"
+        ));
+        nasMediaTypeCombo.getStyleClass().add("dark-combo");
+        nasMediaTypeCombo.setPrefWidth(130);
+        nasMediaTypeCombo.getSelectionModel().select(mediaTypeToIndex(nasCfg.getMediaServerType()));
+
+        nasMediaUrlField = Theme.createDarkTextField(I18n.t("settings.nas.media_url_placeholder"));
+        nasMediaUrlField.setText(nasCfg.getMediaServerUrl());
+        nasMediaUrlField.setPrefWidth(210);
+
+        nasMediaTokenField = new PasswordField();
+        nasMediaTokenField.getStyleClass().add("dark-field");
+        nasMediaTokenField.setPromptText(I18n.t("settings.nas.media_token_placeholder"));
+        nasMediaTokenField.setPrefWidth(165);
+
+        Button testMediaBtn = Theme.secondaryButton(I18n.t("settings.nas.media_test"));
+        testMediaBtn.setOnAction(e -> testMediaLibraryRefresh());
+
+        nasMediaStatusLabel = new Label("");
+        nasMediaStatusLabel.getStyleClass().add("muted-label");
+        nasMediaStatusLabel.setWrapText(true);
+
+        FlowPane mediaRow = createInlineFlow();
+        mediaRow.getChildren().addAll(nasMediaTypeCombo, nasMediaUrlField, nasMediaTokenField, testMediaBtn);
+        VBox mediaBox = new VBox(5, mediaRow, nasMediaStatusLabel);
+        addRow(nasGrid, r++, I18n.t("settings.nas.media_label"), mediaBox);
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.nas"), nasGrid));
 
@@ -669,6 +750,8 @@ public final class SettingsPanel extends VBox {
         btExtraTrackersArea.setText(bt.getExtraTrackers());
 
         NasConfig nas = config.getNas();
+        nasProfileNameField.setText(nas.getProfileName());
+        refreshNasProfileCombo();
         nasEnabledCheck.setSelected(nas.isEnabled());
         nasProtocolCombo.getSelectionModel().select(protocolToIndex(nas.getProtocol()));
         nasHostField.setText(nas.getHost());
@@ -689,6 +772,13 @@ public final class SettingsPanel extends VBox {
         nasStagingModeCombo.getSelectionModel().select(stagingToIndex(nas.getStagingMode()));
         nasStagingDirField.setText(nas.getLocalStagingDir());
         nasEncrypted143Check.setSelected(nas.isSynologyEncryptedMode());
+        nasAutoRouteCheck.setSelected(nas.isAutoRouteByFileType());
+        nasRoutingRulesArea.setText(nas.getRoutingRules().isEmpty()
+                ? NasRoutingRule.formatRulesText(NasRoutingRule.defaultRules())
+                : NasRoutingRule.formatRulesText(nas.getRoutingRules()));
+        nasMediaTypeCombo.getSelectionModel().select(mediaTypeToIndex(nas.getMediaServerType()));
+        nasMediaUrlField.setText(nas.getMediaServerUrl());
+        nasMediaTokenField.setText("");
         autoCheckUpdatesCheck.setSelected(config.isAutoCheckUpdates());
         downloadSubtitlesCheck.setSelected(config.isDownloadSubtitles());
         downloadDanmakuCheck.setSelected(config.isDownloadDanmaku());
@@ -863,6 +953,88 @@ public final class SettingsPanel extends VBox {
         }
     }
 
+    private static int mediaTypeToIndex(MediaLibraryNotifier.ServerType type) {
+        if (type == MediaLibraryNotifier.ServerType.JELLYFIN) return 1;
+        if (type == MediaLibraryNotifier.ServerType.EMBY) return 2;
+        if (type == MediaLibraryNotifier.ServerType.PLEX) return 3;
+        return 0;
+    }
+
+    private static MediaLibraryNotifier.ServerType indexToMediaType(int idx) {
+        if (idx == 1) return MediaLibraryNotifier.ServerType.JELLYFIN;
+        if (idx == 2) return MediaLibraryNotifier.ServerType.EMBY;
+        if (idx == 3) return MediaLibraryNotifier.ServerType.PLEX;
+        return MediaLibraryNotifier.ServerType.NONE;
+    }
+
+    private void refreshNasProfileCombo() {
+        if (nasProfileCombo == null) {
+            return;
+        }
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (NasConfig p : config.getNasProfiles()) {
+            if (p != null && !names.contains(p.getProfileName())) {
+                names.add(p.getProfileName());
+            }
+        }
+        String activeName = config.getNas().getProfileName();
+        if (!names.contains(activeName)) {
+            names.add(0, activeName);
+        }
+        nasProfileCombo.setItems(FXCollections.observableArrayList(names));
+        nasProfileCombo.getSelectionModel().select(activeName);
+    }
+
+    private void saveCurrentAsNasProfile() {
+        String name = nasProfileNameField.getText().trim();
+        if (name.isEmpty()) {
+            return;
+        }
+        onSave();
+    }
+
+    private void deleteSelectedNasProfile() {
+        String picked = nasProfileCombo.getSelectionModel().getSelectedItem();
+        if (picked != null && config.deleteNasProfile(picked)) {
+            config.save();
+            refreshNasProfileCombo();
+        }
+    }
+
+    private void testMediaLibraryRefresh() {
+        MediaLibraryNotifier.ServerType type = indexToMediaType(nasMediaTypeCombo.getSelectionModel().getSelectedIndex());
+        if (type == MediaLibraryNotifier.ServerType.NONE) {
+            nasMediaStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+            nasMediaStatusLabel.setText(I18n.t("settings.nas.media_disabled"));
+            return;
+        }
+        NasConfig tempCfg = config.getNas().copy();
+        tempCfg.setMediaServerType(type);
+        tempCfg.setMediaServerUrl(nasMediaUrlField.getText().trim());
+        String tokenOverride = nasMediaTokenField.getText() != null ? nasMediaTokenField.getText().trim() : "";
+        nasMediaStatusLabel.setTextFill(Theme.PILL_BLUE_FG);
+        nasMediaStatusLabel.setText(I18n.t("settings.nas.media_testing"));
+
+        Thread t = new Thread(() -> {
+            try {
+                taskManager.getNasFileService().notifyMediaLibraryIfConfigured(tempCfg,
+                        tokenOverride.isEmpty() ? null : tokenOverride);
+                Platform.runLater(() -> {
+                    nasMediaStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+                    nasMediaStatusLabel.setText(I18n.t("settings.nas.media_ok", type.name()));
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    nasMediaStatusLabel.setTextFill(Theme.ACCENT_RED);
+                    nasMediaStatusLabel.setText(I18n.t("settings.nas.media_fail", msg));
+                });
+            }
+        }, "ytdl-media-lib-test");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void openBilibiliQr() {
         try {
             DownloadService svc = taskManager.createService();
@@ -949,6 +1121,7 @@ public final class SettingsPanel extends VBox {
         bt.normalize();
 
         NasConfig nas = config.getNas();
+        nas.setProfileName(nasProfileNameField.getText().trim());
         nas.setEnabled(nasEnabledCheck.isSelected());
         NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectionModel().getSelectedIndex());
         nas.setProtocol(proto);
@@ -969,6 +1142,23 @@ public final class SettingsPanel extends VBox {
         nas.setStagingMode(indexToStaging(nasStagingModeCombo.getSelectionModel().getSelectedIndex()));
         nas.setLocalStagingDir(nasStagingDirField.getText().trim());
         nas.setSynologyEncryptedMode(nasEncrypted143Check.isSelected());
+        nas.setAutoRouteByFileType(nasAutoRouteCheck.isSelected());
+        nas.setRoutingRules(NasRoutingRule.parseRulesText(nasRoutingRulesArea.getText()));
+        nas.setMediaServerType(indexToMediaType(nasMediaTypeCombo.getSelectionModel().getSelectedIndex()));
+        nas.setMediaServerUrl(nasMediaUrlField.getText().trim());
+
+        String plainMediaToken = nasMediaTokenField.getText();
+        if (plainMediaToken != null && !plainMediaToken.trim().isEmpty()) {
+            try {
+                nas.setEncryptedMediaServerToken(
+                        taskManager.getNasFileService().getSecretStore().encrypt(plainMediaToken.trim()));
+                nasMediaTokenField.setText("");
+            } catch (Exception ex) {
+                Theme.showError(ownerWindow(), I18n.t("settings.err.secret_title"),
+                        I18n.t("settings.err.secret_fail", ex.getMessage()));
+                return;
+            }
+        }
 
         String plainPwd = nasPasswordField.getText();
         if (plainPwd != null && !plainPwd.isEmpty()) {
@@ -990,6 +1180,8 @@ public final class SettingsPanel extends VBox {
             nasClearSavedSecret = false;
         }
         nas.normalize();
+        config.upsertNasProfile(nas);
+        refreshNasProfileCombo();
         taskManager.getNasFileService().resetSession();
         refreshNasPasswordHint();
         refreshNasCertLabel();
