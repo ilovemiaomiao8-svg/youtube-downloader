@@ -14,6 +14,7 @@ import com.ytdl.download.DownloadAuthExpiredException;
 import com.ytdl.download.DownloadCancelledException;
 import com.ytdl.download.DownloadControl;
 import com.ytdl.download.DownloadPausedException;
+import com.ytdl.download.DownloadScheduler;
 import com.ytdl.download.HlsDownloader;
 import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.ProgressListener;
@@ -34,6 +35,7 @@ import com.ytdl.net.HttpStatusException;
 import com.ytdl.net.InputClassifier;
 import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.tools.YtDlpFallbackRunner;
+import com.ytdl.util.FileCategoryRouter;
 import com.ytdl.util.FilenameSanitizer;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.FormatSelector;
@@ -89,6 +91,7 @@ public final class DownloadTaskManager {
     private final TokenBucketRateLimiter globalDirectRateLimiter;
     private final NasStagingPipeline nasStagingPipeline;
     private final NasFileService nasFileService;
+    private final DownloadScheduler downloadScheduler;
     private final ConcurrentHashMap<String, Semaphore> hostSemaphores = new ConcurrentHashMap<String, Semaphore>();
     private final CopyOnWriteArrayList<DownloadTask> tasks = new CopyOnWriteArrayList<DownloadTask>();
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<String, Future<?>>();
@@ -121,11 +124,39 @@ public final class DownloadTaskManager {
         this.globalDirectRateLimiter = new TokenBucketRateLimiter(config.getDirectMaxDownBytesPerSec());
         this.nasStagingPipeline = nasStagingPipeline != null ? nasStagingPipeline : new NasStagingPipeline();
         this.nasFileService = nasFileService != null ? nasFileService : new NasFileService();
+        this.downloadScheduler = new DownloadScheduler(new DownloadScheduler.Hooks() {
+            @Override
+            public void setSnailMode(boolean enabled) {
+                setSnailModeEnabled(enabled);
+            }
+
+            @Override
+            public void pauseAll() {
+                DownloadTaskManager.this.pauseAll();
+            }
+
+            @Override
+            public void resumeAll() {
+                DownloadTaskManager.this.resumeAll();
+            }
+
+            @Override
+            public void onScheduleTransition(DownloadScheduler.ScheduleMode mode) {
+                if (mode == DownloadScheduler.ScheduleMode.QUIET_SNAIL) {
+                    fireLog("定时调度触发：进入静音时段，已自动切换低速模式");
+                } else if (mode == DownloadScheduler.ScheduleMode.QUIET_PAUSE) {
+                    fireLog("定时调度触发：进入静音时段，已自动暂停全部任务");
+                } else if (mode == DownloadScheduler.ScheduleMode.OFF_PEAK) {
+                    fireLog("定时调度触发：进入全速时段，已恢复下载设置");
+                }
+            }
+        });
         this.currentPoolSize = config.getMaxConcurrentTasks();
         this.workerPool = createPool(currentPoolSize);
         List<DownloadTask> restored = this.taskStore.loadTasks();
         this.tasks.addAll(restored);
         scheduleOrphanStagingCleanup();
+        this.downloadScheduler.start(config.getSchedule());
     }
 
     private void scheduleOrphanStagingCleanup() {
@@ -153,6 +184,10 @@ public final class DownloadTaskManager {
 
     public NasFileService getNasFileService() {
         return nasFileService;
+    }
+
+    public DownloadScheduler getDownloadScheduler() {
+        return downloadScheduler;
     }
 
     /**
@@ -258,6 +293,7 @@ public final class DownloadTaskManager {
         btEngine.applyConfig(config.getBt());
         globalDirectRateLimiter.setRateBytesPerSec(computeEffectiveDirectRateLimit());
         nasStagingPipeline.updateMaxConcurrentTransfers(config.getNas().getMaxConcurrentNasTransfers());
+        downloadScheduler.updateConfig(config.getSchedule());
         int desired = config.getMaxConcurrentTasks();
         if (desired != currentPoolSize) {
             ExecutorService oldPool = workerPool;
@@ -805,6 +841,7 @@ public final class DownloadTaskManager {
     }
 
     public void shutdown() {
+        downloadScheduler.stop();
         for (DownloadTask task : tasks) {
             if (task.isActive()) {
                 task.getControl().pause();
@@ -985,6 +1022,7 @@ public final class DownloadTaskManager {
                 return;
             }
 
+            completed = maybeCategorizeLocalFile(task, completed);
             long finalSize = completed.length();
             task.setTargetFilePath(completed.getAbsolutePath());
             task.setDownloadedBytes(finalSize);
@@ -1099,8 +1137,9 @@ public final class DownloadTaskManager {
                 return;
             }
 
-            long finalSize = Files.size(completed);
-            task.setTargetFilePath(completed.toAbsolutePath().toString());
+            File hlsFinal = maybeCategorizeLocalFile(task, completed.toFile());
+            long finalSize = hlsFinal.length();
+            task.setTargetFilePath(hlsFinal.getAbsolutePath());
             task.setDownloadedBytes(finalSize);
             task.setTotalBytes(finalSize);
             task.setSpeedBytesPerSec(0);
@@ -1110,7 +1149,7 @@ public final class DownloadTaskManager {
             task.setStageLabel("HLS 下载完成 (" + FormatUtils.formatBytes(finalSize) + ")");
             persistTasks();
             fireTaskUpdated(task);
-            fireLog("HLS 下载完成: " + completed.toAbsolutePath());
+            fireLog("HLS 下载完成: " + hlsFinal.getAbsolutePath());
         } catch (DownloadPausedException e) {
             markPaused(task);
         } catch (DownloadCancelledException e) {
@@ -1216,10 +1255,12 @@ public final class DownloadTaskManager {
                 if (maybeAutoUploadCompletedPayload(task, finalFile.toFile(), control)) {
                     return true;
                 }
-                long sz = Files.size(finalFile);
-                task.setTargetFilePath(finalFile.toAbsolutePath().toString());
+                File categorized = maybeCategorizeLocalFile(task, finalFile.toFile());
+                long sz = categorized.length();
+                task.setTargetFilePath(categorized.getAbsolutePath());
                 task.setDownloadedBytes(sz);
                 task.setTotalBytes(sz);
+                finalFile = categorized.toPath();
             }
             task.setSpeedBytesPerSec(0);
             task.setEtaSeconds(0);
@@ -1666,6 +1707,7 @@ public final class DownloadTaskManager {
                 return;
             }
 
+            completed = maybeCategorizeLocalFile(task, completed);
             long finalSize = completed.isFile() ? completed.length() : result.getBytesDownloaded();
 
             task.setTargetFilePath(completed.getAbsolutePath());
@@ -2373,6 +2415,30 @@ public final class DownloadTaskManager {
             fireLog("NAS 上传失败 [" + task.getTitle() + "]: " + msg);
         } finally {
             runningFutures.remove(task.getId());
+        }
+    }
+
+    private File maybeCategorizeLocalFile(DownloadTask task, File completedFile) {
+        if (!config.isAutoCategorizeLocalFiles() || completedFile == null || !completedFile.isFile()) {
+            return completedFile;
+        }
+        try {
+            Path baseDir = (task != null && task.getOutputDir() != null && !task.getOutputDir().trim().isEmpty())
+                    ? Paths.get(task.getOutputDir())
+                    : completedFile.toPath().getParent();
+            Path moved = FileCategoryRouter.relocateCompletedFile(
+                    baseDir,
+                    completedFile.toPath(),
+                    true,
+                    config.getLocalCategoryRules(),
+                    config.isOverwrite());
+            if (!moved.equals(completedFile.toPath())) {
+                fireLog("已自动归档至分类目录: " + moved.toAbsolutePath());
+            }
+            return moved.toFile();
+        } catch (Exception ex) {
+            fireLog("自动归档失败（保留原路径）: " + ex.getMessage());
+            return completedFile;
         }
     }
 

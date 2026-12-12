@@ -3,7 +3,9 @@ package com.ytdl.gui;
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
 import com.ytdl.bt.BtConfig;
+import com.ytdl.bt.TrackerListUpdater;
 import com.ytdl.cli.CliParser;
+import com.ytdl.download.DownloadScheduler;
 import com.ytdl.download.TokenBucketRateLimiter;
 import com.ytdl.nas.MediaLibraryNotifier;
 import com.ytdl.nas.NasConfig;
@@ -15,6 +17,7 @@ import com.ytdl.rpc.LocalRpcServer;
 import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.update.UpdateChecker;
 import com.ytdl.update.UpdateInfo;
+import com.ytdl.util.FileCategoryRouter;
 import com.ytdl.util.FormatUtils;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -70,6 +73,8 @@ public final class SettingsPanel extends VBox {
     private final CheckBox minimizeToTrayCheck;
     private final CheckBox desktopNotifyCheck;
     private final CheckBox clipboardMonitorCheck;
+    private final CheckBox autoCategorizeLocalCheck;
+    private final TextArea localCategoryRulesArea;
     private final Label biliStatusLabel;
     private final Label savedToastLabel;
 
@@ -94,6 +99,10 @@ public final class SettingsPanel extends VBox {
     private final TextField btProxyField;
     private final CheckBox btDefaultTrackersCheck;
     private final TextArea btExtraTrackersArea;
+    private final CheckBox btAutoUpdateTrackersCheck;
+    private final TextArea btTrackerUrlsArea;
+    private final Button btUpdateTrackersBtn;
+    private final Label btTrackerStatusLabel;
 
     // Synology NAS
     private final ComboBox<String> nasProfileCombo;
@@ -143,6 +152,15 @@ public final class SettingsPanel extends VBox {
     private final CheckBox rpcEnabledCheck;
     private final Spinner<Integer> rpcPortSpinner;
     private final Label rpcStatusLabel;
+
+    // Scheduled Downloads & Speed Windows
+    private final CheckBox schedulerEnabledCheck;
+    private final TextField schedulerStartField;
+    private final TextField schedulerEndField;
+    private final ComboBox<String> schedulerActionCombo;
+    private final CheckBox schedulerAutoResumeCheck;
+    private final CheckBox[] schedulerDayChecks = new CheckBox[7];
+    private final Label schedulerStatusLabel;
 
     public SettingsPanel(GuiConfig config,
                          DownloadTaskManager taskManager,
@@ -233,6 +251,16 @@ public final class SettingsPanel extends VBox {
         clipboardMonitorCheck.setSelected(config.isClipboardMonitorEnabled());
         VBox desktopChecks = new VBox(6, minimizeToTrayCheck, desktopNotifyCheck, clipboardMonitorCheck);
         addRow(perfGrid, r++, I18n.t("settings.desktop.label"), desktopChecks);
+
+        autoCategorizeLocalCheck = new CheckBox(I18n.t("settings.categorize.check"));
+        autoCategorizeLocalCheck.setSelected(config.isAutoCategorizeLocalFiles());
+        localCategoryRulesArea = new TextArea(config.getLocalCategoryRules());
+        localCategoryRulesArea.setPrefRowCount(3);
+        localCategoryRulesArea.setMaxHeight(82);
+        localCategoryRulesArea.getStyleClass().add("mono-text");
+        localCategoryRulesArea.setStyle("-fx-control-inner-background: #0E131B; -fx-border-color: #293345; -fx-border-radius: 8px;");
+        VBox categorizeBox = new VBox(6, autoCategorizeLocalCheck, localCategoryRulesArea);
+        addRow(perfGrid, r++, I18n.t("settings.categorize.label"), categorizeBox);
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.perf"), perfGrid));
 
@@ -351,6 +379,24 @@ public final class SettingsPanel extends VBox {
         btExtraTrackersArea.getStyleClass().add("mono-text");
         btExtraTrackersArea.setStyle("-fx-control-inner-background: #0E131B; -fx-border-color: #293345; -fx-border-radius: 8px;");
         addRow(btGrid, r++, I18n.t("settings.bt.extra_trackers"), btExtraTrackersArea);
+
+        btAutoUpdateTrackersCheck = new CheckBox(I18n.t("settings.bt.auto_update_trackers"));
+        btAutoUpdateTrackersCheck.setSelected(btCfg.isAutoUpdateTrackers());
+        btUpdateTrackersBtn = Theme.secondaryButton(I18n.t("settings.bt.update_trackers_now"));
+        btUpdateTrackersBtn.setOnAction(e -> triggerBtTrackerUpdate());
+        btTrackerStatusLabel = new Label("");
+        btTrackerStatusLabel.getStyleClass().add("muted-label");
+        btTrackerStatusLabel.setWrapText(true);
+        refreshBtTrackerStatusLabel();
+        FlowPane btTrackerActionRow = createInlineFlow();
+        btTrackerActionRow.getChildren().addAll(btAutoUpdateTrackersCheck, btUpdateTrackersBtn, btTrackerStatusLabel);
+        btTrackerUrlsArea = new TextArea(btCfg.getTrackerListUrls());
+        btTrackerUrlsArea.setPrefRowCount(2);
+        btTrackerUrlsArea.setMaxHeight(64);
+        btTrackerUrlsArea.getStyleClass().add("mono-text");
+        btTrackerUrlsArea.setStyle("-fx-control-inner-background: #0E131B; -fx-border-color: #293345; -fx-border-radius: 8px;");
+        VBox btTrackerAutoBox = new VBox(6, btTrackerActionRow, btTrackerUrlsArea);
+        addRow(btGrid, r++, I18n.t("settings.bt.tracker_sources"), btTrackerAutoBox);
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.bt"), btGrid));
 
@@ -700,6 +746,63 @@ public final class SettingsPanel extends VBox {
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.rpc"), rpcGrid));
 
+        // --- Card 10: Scheduled Downloads & Speed Windows ---
+        DownloadScheduler.ScheduleConfig schedCfg = config.getSchedule();
+        GridPane schedGrid = createFormGrid();
+        r = 0;
+
+        schedulerEnabledCheck = new CheckBox(I18n.t("settings.sched.enable_check"));
+        schedulerEnabledCheck.setSelected(schedCfg.isEnabled());
+        schedulerStatusLabel = new Label("");
+        schedulerStatusLabel.getStyleClass().add("muted-label");
+        schedulerStatusLabel.setWrapText(true);
+        FlowPane schedTopRow = createInlineFlow();
+        schedTopRow.getChildren().addAll(schedulerEnabledCheck, schedulerStatusLabel);
+        addRow(schedGrid, r++, I18n.t("settings.sched.enable_label"), schedTopRow);
+
+        schedulerStartField = Theme.createDarkTextField("08:00");
+        schedulerStartField.setText(schedCfg.getQuietStart());
+        schedulerStartField.setPrefWidth(88);
+        schedulerEndField = Theme.createDarkTextField("23:59");
+        schedulerEndField.setText(schedCfg.getQuietEnd());
+        schedulerEndField.setPrefWidth(88);
+        schedulerActionCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.sched.action_snail"),
+                I18n.t("settings.sched.action_pause")
+        ));
+        schedulerActionCombo.getStyleClass().add("dark-combo");
+        schedulerActionCombo.setPrefWidth(210);
+        schedulerActionCombo.getSelectionModel().select(
+                schedCfg.getQuietAction() == DownloadScheduler.QuietAction.PAUSE_ALL ? 1 : 0);
+        FlowPane schedWindowRow = createInlineFlow();
+        schedWindowRow.getChildren().addAll(
+                mutedLabel(I18n.t("settings.sched.from")), schedulerStartField,
+                mutedLabel(I18n.t("settings.sched.to")), schedulerEndField,
+                mutedLabel(I18n.t("settings.sched.action")), schedulerActionCombo);
+        addRow(schedGrid, r++, I18n.t("settings.sched.window_label"), schedWindowRow);
+
+        schedulerAutoResumeCheck = new CheckBox(I18n.t("settings.sched.auto_resume"));
+        schedulerAutoResumeCheck.setSelected(schedCfg.isAutoResumeOffPeak());
+        addRow(schedGrid, r++, I18n.t("settings.sched.offpeak_label"), schedulerAutoResumeCheck);
+
+        String[] dayKeys = {
+                "settings.sched.day.mon", "settings.sched.day.tue", "settings.sched.day.wed",
+                "settings.sched.day.thu", "settings.sched.day.fri", "settings.sched.day.sat",
+                "settings.sched.day.sun"
+        };
+        java.util.Set<java.time.DayOfWeek> activeDays = schedCfg.resolveActiveDaySet();
+        java.time.DayOfWeek[] allDays = java.time.DayOfWeek.values();
+        FlowPane daysRow = createInlineFlow();
+        for (int i = 0; i < 7; i++) {
+            schedulerDayChecks[i] = new CheckBox(I18n.t(dayKeys[i]));
+            schedulerDayChecks[i].setSelected(activeDays.contains(allDays[i]));
+            daysRow.getChildren().add(schedulerDayChecks[i]);
+        }
+        addRow(schedGrid, r++, I18n.t("settings.sched.days_label"), daysRow);
+        refreshSchedulerStatusLabel();
+
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.scheduler"), schedGrid));
+
         ScrollPane scroll = new ScrollPane(content);
         scroll.getStyleClass().add("clean-scroll");
         scroll.setFitToWidth(true);
@@ -722,6 +825,8 @@ public final class SettingsPanel extends VBox {
         minimizeToTrayCheck.setSelected(config.isMinimizeToTrayOnClose());
         desktopNotifyCheck.setSelected(config.isDesktopNotificationsEnabled());
         clipboardMonitorCheck.setSelected(config.isClipboardMonitorEnabled());
+        autoCategorizeLocalCheck.setSelected(config.isAutoCategorizeLocalFiles());
+        localCategoryRulesArea.setText(config.getLocalCategoryRules());
         selectProxyMode(config.getProxyMode());
         proxyUrlField.setText(config.getManualProxyUrl());
         proxyUrlField.setDisable(proxyModeCombo.getSelectionModel().getSelectedIndex() != 1);
@@ -748,6 +853,9 @@ public final class SettingsPanel extends VBox {
         btProxyField.setText(bt.getBtProxyUrl());
         btDefaultTrackersCheck.setSelected(bt.isUseDefaultTrackers());
         btExtraTrackersArea.setText(bt.getExtraTrackers());
+        btAutoUpdateTrackersCheck.setSelected(bt.isAutoUpdateTrackers());
+        btTrackerUrlsArea.setText(bt.getTrackerListUrls());
+        refreshBtTrackerStatusLabel();
 
         NasConfig nas = config.getNas();
         nasProfileNameField.setText(nas.getProfileName());
@@ -788,6 +896,20 @@ public final class SettingsPanel extends VBox {
         rpcEnabledCheck.setSelected(config.isRpcEnabled());
         rpcPortSpinner.getValueFactory().setValue(config.getRpcPort());
         refreshRpcStatusLabel();
+
+        DownloadScheduler.ScheduleConfig sched = config.getSchedule();
+        schedulerEnabledCheck.setSelected(sched.isEnabled());
+        schedulerStartField.setText(sched.getQuietStart());
+        schedulerEndField.setText(sched.getQuietEnd());
+        schedulerActionCombo.getSelectionModel().select(
+                sched.getQuietAction() == DownloadScheduler.QuietAction.PAUSE_ALL ? 1 : 0);
+        schedulerAutoResumeCheck.setSelected(sched.isAutoResumeOffPeak());
+        java.util.Set<java.time.DayOfWeek> days = sched.resolveActiveDaySet();
+        java.time.DayOfWeek[] allDays = java.time.DayOfWeek.values();
+        for (int i = 0; i < 7; i++) {
+            schedulerDayChecks[i].setSelected(days.contains(allDays[i]));
+        }
+        refreshSchedulerStatusLabel();
 
         refreshBilibiliStatus();
     }
@@ -919,6 +1041,74 @@ public final class SettingsPanel extends VBox {
         } else {
             rpcStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
             rpcStatusLabel.setText(I18n.t("settings.rpc.status_off"));
+        }
+    }
+
+    private void refreshBtTrackerStatusLabel() {
+        int cachedCount = TrackerListUpdater.loadDefaultCachedTrackers().size();
+        long updatedMs = config.getBt().getLastTrackersUpdatedEpochMs();
+        if (cachedCount > 0 && updatedMs > 0L) {
+            String dateStr = java.time.Instant.ofEpochMilli(updatedMs)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toLocalDate()
+                    .toString();
+            btTrackerStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+            btTrackerStatusLabel.setText(I18n.t("settings.bt.trackers_status_cached", cachedCount, dateStr));
+        } else {
+            btTrackerStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+            btTrackerStatusLabel.setText(I18n.t("settings.bt.trackers_status_builtin",
+                    BtConfig.DEFAULT_PUBLIC_TRACKERS.size()));
+        }
+    }
+
+    private void triggerBtTrackerUpdate() {
+        btUpdateTrackersBtn.setDisable(true);
+        btTrackerStatusLabel.setTextFill(Theme.PILL_BLUE_FG);
+        btTrackerStatusLabel.setText(I18n.t("settings.bt.trackers_updating"));
+        final String urlsText = btTrackerUrlsArea.getText();
+
+        Thread t = new Thread(() -> {
+            try {
+                TrackerListUpdater updater = new TrackerListUpdater(config.resolveProxyConfig());
+                TrackerListUpdater.UpdateResult res = updater.updateDefaultCache(urlsText);
+                config.getBt().setTrackerListUrls(urlsText);
+                config.getBt().setLastTrackersUpdatedEpochMs(res.getUpdatedAtEpochMs());
+                config.save();
+                Platform.runLater(() -> {
+                    btUpdateTrackersBtn.setDisable(false);
+                    btTrackerStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+                    btTrackerStatusLabel.setText(I18n.t("settings.bt.trackers_updated_ok", res.getTrackers().size()));
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    btUpdateTrackersBtn.setDisable(false);
+                    btTrackerStatusLabel.setTextFill(Theme.ACCENT_RED);
+                    btTrackerStatusLabel.setText(I18n.t("settings.bt.trackers_update_fail", msg));
+                });
+            }
+        }, "ytdl-manual-bt-tracker-update");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void refreshSchedulerStatusLabel() {
+        DownloadScheduler.ScheduleConfig sched = config.getSchedule();
+        if (!sched.isEnabled()) {
+            schedulerStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+            schedulerStatusLabel.setText(I18n.t("settings.sched.status_off"));
+            return;
+        }
+        DownloadScheduler.ScheduleMode mode = DownloadScheduler.evaluate(java.time.LocalDateTime.now(), sched);
+        if (mode == DownloadScheduler.ScheduleMode.QUIET_SNAIL) {
+            schedulerStatusLabel.setTextFill(Theme.ACCENT_AMBER);
+            schedulerStatusLabel.setText(I18n.t("settings.sched.status_quiet_snail"));
+        } else if (mode == DownloadScheduler.ScheduleMode.QUIET_PAUSE) {
+            schedulerStatusLabel.setTextFill(Theme.ACCENT_AMBER);
+            schedulerStatusLabel.setText(I18n.t("settings.sched.status_quiet_pause"));
+        } else {
+            schedulerStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+            schedulerStatusLabel.setText(I18n.t("settings.sched.status_offpeak"));
         }
     }
 
@@ -1077,6 +1267,14 @@ public final class SettingsPanel extends VBox {
             }
         }
 
+        if (schedulerEnabledCheck.isSelected()
+                && (!DownloadScheduler.isValidTimeString(schedulerStartField.getText())
+                || !DownloadScheduler.isValidTimeString(schedulerEndField.getText()))) {
+            Theme.showError(ownerWindow(), I18n.t("settings.err.config_title"),
+                    I18n.t("settings.sched.err_time"));
+            return;
+        }
+
         GuiConfig.LanguageMode prevLang = config.getLanguageMode();
         GuiConfig.LanguageMode nextLang = indexToLanguageMode(languageCombo.getSelectionModel().getSelectedIndex());
         config.setLanguageMode(nextLang);
@@ -1091,6 +1289,9 @@ public final class SettingsPanel extends VBox {
         config.setMinimizeToTrayOnClose(minimizeToTrayCheck.isSelected());
         config.setDesktopNotificationsEnabled(desktopNotifyCheck.isSelected());
         config.setClipboardMonitorEnabled(clipboardMonitorCheck.isSelected());
+        config.setAutoCategorizeLocalFiles(autoCategorizeLocalCheck.isSelected());
+        config.setLocalCategoryRules(localCategoryRulesArea.getText().trim().isEmpty()
+                ? FileCategoryRouter.DEFAULT_RULES_TEXT : localCategoryRulesArea.getText().trim());
         config.setDirectMaxDownBytesPerSec(directMaxRate);
         config.setBlockPrivateNet(blockPrivateNetCheck.isSelected());
         config.setAutoCheckUpdates(autoCheckUpdatesCheck.isSelected());
@@ -1118,7 +1319,27 @@ public final class SettingsPanel extends VBox {
         bt.setBtProxyUrl(btProxyField.getText().trim());
         bt.setUseDefaultTrackers(btDefaultTrackersCheck.isSelected());
         bt.setExtraTrackers(btExtraTrackersArea.getText());
+        bt.setAutoUpdateTrackers(btAutoUpdateTrackersCheck.isSelected());
+        bt.setTrackerListUrls(btTrackerUrlsArea.getText());
         bt.normalize();
+
+        DownloadScheduler.ScheduleConfig sched = config.getSchedule();
+        sched.setEnabled(schedulerEnabledCheck.isSelected());
+        sched.setQuietStart(schedulerStartField.getText().trim());
+        sched.setQuietEnd(schedulerEndField.getText().trim());
+        sched.setQuietAction(schedulerActionCombo.getSelectionModel().getSelectedIndex() == 1
+                ? DownloadScheduler.QuietAction.PAUSE_ALL : DownloadScheduler.QuietAction.SNAIL_MODE);
+        sched.setAutoResumeOffPeak(schedulerAutoResumeCheck.isSelected());
+        java.util.EnumSet<java.time.DayOfWeek> pickedDays = java.util.EnumSet.noneOf(java.time.DayOfWeek.class);
+        java.time.DayOfWeek[] allDays = java.time.DayOfWeek.values();
+        for (int i = 0; i < 7; i++) {
+            if (schedulerDayChecks[i].isSelected()) {
+                pickedDays.add(allDays[i]);
+            }
+        }
+        sched.setActiveDays(DownloadScheduler.formatActiveDays(pickedDays));
+        sched.normalize();
+        refreshSchedulerStatusLabel();
 
         NasConfig nas = config.getNas();
         nas.setProfileName(nasProfileNameField.getText().trim());

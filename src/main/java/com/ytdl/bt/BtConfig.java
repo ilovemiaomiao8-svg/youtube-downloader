@@ -85,6 +85,9 @@ public final class BtConfig {
     private String btProxyUrl = "";
     private boolean useDefaultTrackers = true;
     private String extraTrackers = "";
+    private boolean autoUpdateTrackers = true;
+    private String trackerListUrls = TrackerListUpdater.DEFAULT_TRACKER_URLS_TEXT;
+    private long lastTrackersUpdatedEpochMs = 0L;
 
     public BtConfig() {
     }
@@ -107,6 +110,9 @@ public final class BtConfig {
         c.btProxyUrl = this.btProxyUrl;
         c.useDefaultTrackers = this.useDefaultTrackers;
         c.extraTrackers = this.extraTrackers;
+        c.autoUpdateTrackers = this.autoUpdateTrackers;
+        c.trackerListUrls = this.trackerListUrls;
+        c.lastTrackersUpdatedEpochMs = this.lastTrackersUpdatedEpochMs;
         c.normalize();
         return c;
     }
@@ -136,12 +142,26 @@ public final class BtConfig {
         if (extraTrackers == null) {
             extraTrackers = "";
         }
+        if (trackerListUrls == null || trackerListUrls.trim().isEmpty()) {
+            trackerListUrls = TrackerListUpdater.DEFAULT_TRACKER_URLS_TEXT;
+        }
+        if (lastTrackersUpdatedEpochMs < 0L) {
+            lastTrackersUpdatedEpochMs = 0L;
+        }
     }
 
     /**
-     * Builds the effective deduplicated tracker list combining user trackers and (optionally) default public trackers.
+     * Builds the effective deduplicated tracker list combining user trackers, cached auto-updated
+     * public trackers, and (optionally) built-in default public trackers.
      */
     public List<String> resolveEffectiveTrackers() {
+        return resolveEffectiveTrackers(TrackerListUpdater.getDefaultCacheFile());
+    }
+
+    /**
+     * Builds the effective deduplicated tracker list using an explicit cache file path.
+     */
+    public List<String> resolveEffectiveTrackers(java.nio.file.Path cacheFile) {
         Set<String> trackers = new LinkedHashSet<String>();
         if (extraTrackers != null && !extraTrackers.trim().isEmpty()) {
             String[] lines = extraTrackers.split("[\\r\\n,;]+");
@@ -153,6 +173,7 @@ public final class BtConfig {
             }
         }
         if (useDefaultTrackers) {
+            trackers.addAll(TrackerListUpdater.loadCachedTrackers(cacheFile));
             trackers.addAll(DEFAULT_PUBLIC_TRACKERS);
         }
         return new ArrayList<String>(trackers);
@@ -324,5 +345,33 @@ public final class BtConfig {
 
     public void setExtraTrackers(String extraTrackers) {
         this.extraTrackers = extraTrackers != null ? extraTrackers : "";
+    }
+
+    public boolean isAutoUpdateTrackers() {
+        return autoUpdateTrackers;
+    }
+
+    public void setAutoUpdateTrackers(boolean autoUpdateTrackers) {
+        this.autoUpdateTrackers = autoUpdateTrackers;
+    }
+
+    public String getTrackerListUrls() {
+        return (trackerListUrls == null || trackerListUrls.trim().isEmpty())
+                ? TrackerListUpdater.DEFAULT_TRACKER_URLS_TEXT
+                : trackerListUrls;
+    }
+
+    public void setTrackerListUrls(String trackerListUrls) {
+        this.trackerListUrls = (trackerListUrls != null && !trackerListUrls.trim().isEmpty())
+                ? trackerListUrls.trim()
+                : TrackerListUpdater.DEFAULT_TRACKER_URLS_TEXT;
+    }
+
+    public long getLastTrackersUpdatedEpochMs() {
+        return lastTrackersUpdatedEpochMs;
+    }
+
+    public void setLastTrackersUpdatedEpochMs(long lastTrackersUpdatedEpochMs) {
+        this.lastTrackersUpdatedEpochMs = Math.max(0L, lastTrackersUpdatedEpochMs);
     }
 }

@@ -4,9 +4,11 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.ytdl.bt.BtConfig;
 import com.ytdl.cli.CliOptions;
+import com.ytdl.download.DownloadScheduler;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.security.SecureFilePermissions;
 import com.ytdl.net.ProxyConfig;
+import com.ytdl.util.FileCategoryRouter;
 
 import java.io.File;
 import java.io.IOException;
@@ -59,6 +61,9 @@ public final class GuiConfig {
     private boolean rpcEnabled = true;
     private int rpcPort = 16890;
     private String encryptedRpcToken = "";
+    private boolean autoCategorizeLocalFiles = false;
+    private String localCategoryRules = FileCategoryRouter.DEFAULT_RULES_TEXT;
+    private DownloadScheduler.ScheduleConfig schedule = new DownloadScheduler.ScheduleConfig();
     private BtConfig bt = new BtConfig();
     private NasConfig nas = new NasConfig();
     private List<NasConfig> nasProfiles = new ArrayList<NasConfig>();
@@ -207,6 +212,13 @@ public final class GuiConfig {
         } else {
             encryptedRpcToken = encryptedRpcToken.trim();
         }
+        if (localCategoryRules == null || localCategoryRules.trim().isEmpty()) {
+            localCategoryRules = FileCategoryRouter.DEFAULT_RULES_TEXT;
+        }
+        if (schedule == null) {
+            schedule = new DownloadScheduler.ScheduleConfig();
+        }
+        schedule.normalize();
         if (bt == null) {
             bt = new BtConfig();
         }
@@ -407,6 +419,38 @@ public final class GuiConfig {
 
     public void setEncryptedRpcToken(String encryptedRpcToken) {
         this.encryptedRpcToken = encryptedRpcToken != null ? encryptedRpcToken.trim() : "";
+    }
+
+    public boolean isAutoCategorizeLocalFiles() {
+        return autoCategorizeLocalFiles;
+    }
+
+    public void setAutoCategorizeLocalFiles(boolean autoCategorizeLocalFiles) {
+        this.autoCategorizeLocalFiles = autoCategorizeLocalFiles;
+    }
+
+    public String getLocalCategoryRules() {
+        return (localCategoryRules == null || localCategoryRules.trim().isEmpty())
+                ? FileCategoryRouter.DEFAULT_RULES_TEXT
+                : localCategoryRules;
+    }
+
+    public void setLocalCategoryRules(String localCategoryRules) {
+        this.localCategoryRules = (localCategoryRules != null && !localCategoryRules.trim().isEmpty())
+                ? localCategoryRules.trim()
+                : FileCategoryRouter.DEFAULT_RULES_TEXT;
+    }
+
+    public DownloadScheduler.ScheduleConfig getSchedule() {
+        if (schedule == null) {
+            schedule = new DownloadScheduler.ScheduleConfig();
+        }
+        return schedule;
+    }
+
+    public void setSchedule(DownloadScheduler.ScheduleConfig schedule) {
+        this.schedule = schedule != null ? schedule : new DownloadScheduler.ScheduleConfig();
+        this.schedule.normalize();
     }
 
     public BtConfig getBt() {

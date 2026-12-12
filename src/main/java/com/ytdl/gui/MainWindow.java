@@ -3,6 +3,7 @@ package com.ytdl.gui;
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
 import com.ytdl.bt.TorrentMetadata;
+import com.ytdl.bt.TrackerListUpdater;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
 import com.ytdl.download.ChecksumVerifier;
@@ -181,6 +182,7 @@ public final class MainWindow {
     private volatile String customFormatSpec;
     private volatile String customBtFilesSpec;
     private volatile boolean forceDirectMode;
+    private boolean lastRenderedSnailState;
     private final Timeline uiRefreshTimeline;
 
     /**
@@ -835,6 +837,38 @@ public final class MainWindow {
         if (config.isAutoCheckUpdates()) {
             checkForUpdatesOnStartupAsync();
         }
+        if (config.getBt().isAutoUpdateTrackers()
+                && TrackerListUpdater.isRefreshDue(
+                config.getBt().getLastTrackersUpdatedEpochMs(), System.currentTimeMillis())) {
+            refreshBtTrackersOnStartupAsync();
+        }
+    }
+
+    private void refreshBtTrackersOnStartupAsync() {
+        Thread t = new Thread(() -> {
+            try {
+                TrackerListUpdater updater = new TrackerListUpdater(config.resolveProxyConfig());
+                TrackerListUpdater.UpdateResult res = updater.updateDefaultCache(config.getBt().getTrackerListUrls());
+                config.getBt().setLastTrackersUpdatedEpochMs(res.getUpdatedAtEpochMs());
+                config.save();
+                Platform.runLater(() -> {
+                    MainWindow active = ACTIVE_WINDOW.get();
+                    if (active != null) {
+                        active.appendLog(I18n.t("log.bt_trackers.updated", res.getTrackers().size()));
+                    }
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    MainWindow active = ACTIVE_WINDOW.get();
+                    if (active != null) {
+                        active.appendLog(I18n.t("log.bt_trackers.fail", msg));
+                    }
+                });
+            }
+        }, "ytdl-bt-trackers-startup-update");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void checkForUpdatesOnStartupAsync() {
@@ -1184,6 +1218,7 @@ public final class MainWindow {
     }
 
     private void refreshSnailModeButton() {
+        lastRenderedSnailState = taskManager.isSnailModeEnabled();
         snailModeBtn.getStyleClass().remove("chip-btn-amber");
         if (taskManager.isSnailModeEnabled()) {
             long effective = taskManager.getEffectiveDirectRateLimitBytesPerSec();
@@ -2010,6 +2045,9 @@ public final class MainWindow {
         navAllBtn.setBadgeText(total > 0 ? String.valueOf(total) : null);
         navActiveBtn.setBadgeText(activeOrPaused > 0 ? String.valueOf(activeOrPaused) : null);
         navCompletedBtn.setBadgeText(completed > 0 ? String.valueOf(completed) : null);
+        if (lastRenderedSnailState != taskManager.isSnailModeEnabled()) {
+            refreshSnailModeButton();
+        }
 
         sidebarSpeedValue.getStyleClass().remove("speed-readout-active");
         if (running > 0) {
