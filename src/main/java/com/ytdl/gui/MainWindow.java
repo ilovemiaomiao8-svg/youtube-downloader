@@ -65,6 +65,7 @@ public final class MainWindow extends JFrame {
         ALL_TASKS,
         ACTIVE_TASKS,
         COMPLETED_TASKS,
+        SYNOLOGY_NAS,
         TORRENT_SEARCH,
         LOGS,
         SETTINGS
@@ -93,6 +94,7 @@ public final class MainWindow extends JFrame {
     private final Theme.SidebarNavItem navAllBtn;
     private final Theme.SidebarNavItem navActiveBtn;
     private final Theme.SidebarNavItem navCompletedBtn;
+    private final Theme.SidebarNavItem navNasBtn;
     private final Theme.SidebarNavItem navSearchBtn;
     private final Theme.SidebarNavItem navLogsBtn;
     private final Theme.SidebarNavItem navSettingsBtn;
@@ -118,6 +120,7 @@ public final class MainWindow extends JFrame {
     private final JComboBox<String> qualityCombo;
     private final Theme.ModernButton directModeBtn;
     private final Theme.ModernButton customFmtBtn;
+    private final Theme.ModernButton autoUploadNasBtn;
     private final Theme.ModernButton outputDirChipBtn;
 
     private final Theme.RoundedCardPanel previewCard;
@@ -137,10 +140,13 @@ public final class MainWindow extends JFrame {
     private final Map<String, TaskCardPanel> cardMap = new LinkedHashMap<String, TaskCardPanel>();
     private final Set<String> dirtyTaskIds = ConcurrentHashMap.newKeySet();
 
-    // Search, Logs & Settings pages
+    // NAS, Search, Logs & Settings pages
+    private final SynologyNasPanel synologyNasPanel;
     private final TorrentSearchPanel torrentSearchPanel;
     private final JTextArea logArea;
     private final SettingsPanel settingsPanel;
+
+    private volatile boolean composerUploadToNas;
 
     private volatile VideoInfo currentParsedInfo;
     private volatile TorrentMetadata currentParsedTorrent;
@@ -220,14 +226,18 @@ public final class MainWindow extends JFrame {
         navList.add(sidebarSectionLabel("工作台"));
         navList.add(Box.createVerticalStrut(6));
 
+        navNasBtn = new Theme.SidebarNavItem("群晖 NAS", Icons.nasServer(15, Theme.TEXT_SECONDARY));
         navSearchBtn = new Theme.SidebarNavItem("种子搜索", Icons.search(15, Theme.TEXT_SECONDARY));
         navLogsBtn = new Theme.SidebarNavItem("活动日志", Icons.terminal(15, Theme.TEXT_SECONDARY));
         navSettingsBtn = new Theme.SidebarNavItem("偏好设置", Icons.sliders(15, Theme.TEXT_SECONDARY));
 
+        navNasBtn.addActionListener(e -> switchPage(NavPage.SYNOLOGY_NAS));
         navSearchBtn.addActionListener(e -> switchPage(NavPage.TORRENT_SEARCH));
         navLogsBtn.addActionListener(e -> switchPage(NavPage.LOGS));
         navSettingsBtn.addActionListener(e -> switchPage(NavPage.SETTINGS));
 
+        navList.add(navNasBtn);
+        navList.add(Box.createVerticalStrut(3));
         navList.add(navSearchBtn);
         navList.add(Box.createVerticalStrut(3));
         navList.add(navLogsBtn);
@@ -433,11 +443,33 @@ public final class MainWindow extends JFrame {
         outputDirChipBtn.addActionListener(e -> chooseQuickOutputDir());
         refreshOutputDirChip();
 
+        composerUploadToNas = config.getNas().isConfigured() && config.getNas().isAutoUploadAfterDownload();
+        autoUploadNasBtn = Theme.ModernButton.subtlePill("传 NAS");
+        autoUploadNasBtn.setIcon(Icons.nasServer(12, Theme.TEXT_MUTED));
+        autoUploadNasBtn.setIconTextGap(5);
+        autoUploadNasBtn.setMargin(new Insets(5, 9, 5, 9));
+        autoUploadNasBtn.setToolTipText("开启后，新加入的下载任务完成后将自动上传至群晖 NAS");
+        autoUploadNasBtn.addActionListener(e -> {
+            if (!composerUploadToNas && !config.getNas().isConfigured()) {
+                int opt = JOptionPane.showConfirmDialog(this,
+                        "尚未配置群晖 NAS 连接，是否前往「偏好设置」完成配置？",
+                        "群晖 NAS 未配置", JOptionPane.YES_NO_OPTION);
+                if (opt == JOptionPane.YES_OPTION) {
+                    switchPage(NavPage.SETTINGS);
+                }
+                return;
+            }
+            composerUploadToNas = !composerUploadToNas;
+            refreshAutoUploadNasButton();
+        });
+        refreshAutoUploadNasButton();
+
         composerLeft.add(qualityCombo);
         composerLeft.add(directModeBtn);
         composerLeft.add(customFmtBtn);
         composerLeft.add(openTorrentBtn);
         composerLeft.add(outputDirChipBtn);
+        composerLeft.add(autoUploadNasBtn);
 
         JPanel composerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         composerRight.setOpaque(false);
@@ -445,6 +477,11 @@ public final class MainWindow extends JFrame {
         Theme.ModernButton pasteBtn = Theme.ModernButton.ghost("粘贴");
         pasteBtn.setMargin(new Insets(6, 10, 6, 10));
         pasteBtn.addActionListener(e -> pasteFromClipboard());
+
+        Theme.ModernButton pushToNasBtn = Theme.ModernButton.secondary("推送群晖");
+        pushToNasBtn.setMargin(new Insets(6, 10, 6, 10));
+        pushToNasBtn.setToolTipText("将当前链接发送到群晖 Download Station 远程挂机");
+        pushToNasBtn.addActionListener(e -> openNasDownloadStationWithComposerUrl());
 
         parseBtn = Theme.ModernButton.secondary("解析");
         parseBtn.setMargin(new Insets(6, 14, 6, 14));
@@ -455,6 +492,7 @@ public final class MainWindow extends JFrame {
         quickDownloadBtn.addActionListener(e -> quickDownload());
 
         composerRight.add(pasteBtn);
+        composerRight.add(pushToNasBtn);
         composerRight.add(parseBtn);
         composerRight.add(quickDownloadBtn);
 
@@ -585,6 +623,26 @@ public final class MainWindow extends JFrame {
 
         workspaceHost.add(downloadsPage, "DOWNLOADS");
 
+        // --- Page A1: Synology NAS Workspace ---
+        synologyNasPanel = new SynologyNasPanel(
+                config,
+                taskManager,
+                () -> switchPage(NavPage.SETTINGS),
+                () -> switchPage(NavPage.ALL_TASKS),
+                (rawUrl, remoteDir) -> {
+                    switchPage(NavPage.ALL_TASKS);
+                    urlField.setText(rawUrl);
+                    boolean prevAuto = composerUploadToNas;
+                    composerUploadToNas = true;
+                    refreshAutoUploadNasButton();
+                    quickDownloadWithRemoteDir(remoteDir);
+                    composerUploadToNas = prevAuto;
+                    refreshAutoUploadNasButton();
+                },
+                this::appendLog
+        );
+        workspaceHost.add(synologyNasPanel, "NAS");
+
         // --- Page A2: Torrent Search Workspace ---
         torrentSearchPanel = new TorrentSearchPanel(
                 config,
@@ -643,6 +701,8 @@ public final class MainWindow extends JFrame {
         settingsPanel = new SettingsPanel(this, config, taskManager, () -> {
             refreshOutputDirChip();
             refreshSidebarStatus();
+            synologyNasPanel.refreshHeaderFromConfig();
+            refreshAutoUploadNasButton();
             appendLog("偏好设置已更新（线程=" + config.getThreads() + "，并发=" + config.getMaxConcurrentTasks() + "）");
         });
         workspaceHost.add(settingsPanel, "SETTINGS");
@@ -728,11 +788,16 @@ public final class MainWindow extends JFrame {
         navAllBtn.setActive(page == NavPage.ALL_TASKS);
         navActiveBtn.setActive(page == NavPage.ACTIVE_TASKS);
         navCompletedBtn.setActive(page == NavPage.COMPLETED_TASKS);
+        navNasBtn.setActive(page == NavPage.SYNOLOGY_NAS);
         navSearchBtn.setActive(page == NavPage.TORRENT_SEARCH);
         navLogsBtn.setActive(page == NavPage.LOGS);
         navSettingsBtn.setActive(page == NavPage.SETTINGS);
 
-        if (page == NavPage.TORRENT_SEARCH) {
+        synologyNasPanel.onWorkspaceVisibilityChanged(page == NavPage.SYNOLOGY_NAS);
+
+        if (page == NavPage.SYNOLOGY_NAS) {
+            workspaceCards.show(workspaceHost, "NAS");
+        } else if (page == NavPage.TORRENT_SEARCH) {
             workspaceCards.show(workspaceHost, "SEARCH");
         } else if (page == NavPage.LOGS) {
             workspaceCards.show(workspaceHost, "LOGS");
@@ -1142,6 +1207,10 @@ public final class MainWindow extends JFrame {
     }
 
     private void quickDownload() {
+        quickDownloadWithRemoteDir(null);
+    }
+
+    private void quickDownloadWithRemoteDir(String remoteDirOverride) {
         String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
             JOptionPane.showMessageDialog(this, "请先输入视频链接、HTTP/HTTPS 文件直链、磁力链接、InfoHash 或选择 .torrent 文件。",
@@ -1159,25 +1228,50 @@ public final class MainWindow extends JFrame {
             return;
         }
         String normalizedUrl = classified.getNormalizedInput();
+        DownloadTask createdTask = null;
         if (classified.getType() == InputClassifier.InputType.BITTORRENT) {
             TorrentMetadata matchedMeta = normalizedUrl.equals(currentParsedUrl) ? currentParsedTorrent : null;
             String filesSpec = (matchedMeta != null) ? customBtFilesSpec : null;
-            taskManager.enqueueBt(normalizedUrl, matchedMeta, filesSpec, config.getOutputDir());
+            createdTask = taskManager.enqueueBt(normalizedUrl, matchedMeta, filesSpec, config.getOutputDir());
         } else if (classified.getType() == InputClassifier.InputType.DIRECT_HTTP) {
             if (normalizedUrl.equals(currentParsedUrl) && currentParsedDirect != null) {
                 enqueueParsedDirect();
                 return;
             }
-            taskManager.enqueueDirect(normalizedUrl, null, null, null, null, config.getOutputDir());
+            createdTask = taskManager.enqueueDirect(normalizedUrl, null, null, null, null, config.getOutputDir());
         } else {
             VideoInfo matchedInfo = normalizedUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
             String formatSpec = (matchedInfo != null) ? customFormatSpec : null;
             String quality = getSelectedQualityValue();
-            taskManager.enqueue(normalizedUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
+            createdTask = taskManager.enqueue(normalizedUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
         }
+        applyComposerNasUploadFlag(createdTask, remoteDirOverride);
         clearComposerPreviewState();
         if (currentPage == NavPage.COMPLETED_TASKS) {
             switchPage(NavPage.ALL_TASKS);
+        }
+    }
+
+    private void applyComposerNasUploadFlag(DownloadTask task, String remoteDirOverride) {
+        if (task == null) {
+            return;
+        }
+        if (composerUploadToNas || remoteDirOverride != null) {
+            task.setUploadToNasAfterDownload(true);
+            String dest = (remoteDirOverride != null && !remoteDirOverride.trim().isEmpty())
+                    ? remoteDirOverride.trim()
+                    : config.getNas().getDefaultRemoteDir();
+            task.setNasRemotePath(dest);
+        }
+    }
+
+    private void refreshAutoUploadNasButton() {
+        if (composerUploadToNas) {
+            autoUploadNasBtn.setText("完成后传 NAS ✓");
+            autoUploadNasBtn.setPalette(Theme.PILL_GREEN_BG, Theme.PILL_GREEN_BG, Theme.PILL_GREEN_FG, Theme.ACCENT_GREEN);
+        } else {
+            autoUploadNasBtn.setText("完成后传 NAS");
+            autoUploadNasBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
         }
     }
 
@@ -1187,7 +1281,9 @@ public final class MainWindow extends JFrame {
             return;
         }
         if (currentParsedTorrent != null && currentParsedUrl != null) {
-            taskManager.enqueueBt(currentParsedUrl, currentParsedTorrent, customBtFilesSpec, config.getOutputDir());
+            DownloadTask btTask = taskManager.enqueueBt(
+                    currentParsedUrl, currentParsedTorrent, customBtFilesSpec, config.getOutputDir());
+            applyComposerNasUploadFlag(btTask, null);
             clearComposerPreviewState();
             return;
         }
@@ -1195,7 +1291,9 @@ public final class MainWindow extends JFrame {
             quickDownload();
             return;
         }
-        taskManager.enqueue(currentParsedUrl, currentParsedInfo, getSelectedQualityValue(), customFormatSpec, config.getOutputDir());
+        DownloadTask vTask = taskManager.enqueue(
+                currentParsedUrl, currentParsedInfo, getSelectedQualityValue(), customFormatSpec, config.getOutputDir());
+        applyComposerNasUploadFlag(vTask, null);
         clearComposerPreviewState();
     }
 
@@ -1224,7 +1322,9 @@ public final class MainWindow extends JFrame {
                     "Header 无效", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        taskManager.enqueueDirect(currentParsedUrl, currentParsedDirect, customName, headers, normalizedChecksum, config.getOutputDir());
+        DownloadTask dTask = taskManager.enqueueDirect(
+                currentParsedUrl, currentParsedDirect, customName, headers, normalizedChecksum, config.getOutputDir());
+        applyComposerNasUploadFlag(dTask, null);
         clearComposerPreviewState();
         if (currentPage == NavPage.COMPLETED_TASKS) {
             switchPage(NavPage.ALL_TASKS);
@@ -1457,6 +1557,11 @@ public final class MainWindow extends JFrame {
                 public void onRefreshUrl(DownloadTask task) {
                     promptAndRefreshDirectUrl(task);
                 }
+
+                @Override
+                public void onUploadToNas(DownloadTask task) {
+                    uploadCompletedTaskToNas(task);
+                }
             };
 
             for (DownloadTask task : visibleTasks) {
@@ -1516,6 +1621,9 @@ public final class MainWindow extends JFrame {
                 upSpeed += t.getUploadSpeedBytesPerSec();
             } else if (t.getStatus() == DownloadTask.Status.SEEDING) {
                 upSpeed += t.getUploadSpeedBytesPerSec();
+            } else if (t.getStatus() == DownloadTask.Status.TRANSFERRING_TO_NAS
+                    || t.getStatus() == DownloadTask.Status.UPLOADING_TO_NAS) {
+                upSpeed += t.getSpeedBytesPerSec();
             }
         }
 
@@ -1681,6 +1789,46 @@ public final class MainWindow extends JFrame {
         }, "ytdl-gui-refresh-url");
         t.setDaemon(true);
         t.start();
+    }
+
+    private void openNasDownloadStationWithComposerUrl() {
+        String raw = urlField.getText().trim();
+        switchPage(NavPage.SYNOLOGY_NAS);
+        synologyNasPanel.prefillDownloadStationUrl(raw);
+    }
+
+    private void uploadCompletedTaskToNas(DownloadTask task) {
+        if (task == null || task.getTargetFilePath() == null) {
+            return;
+        }
+        File localPayload = new File(task.getTargetFilePath());
+        if (!localPayload.exists()) {
+            JOptionPane.showMessageDialog(this, "本地文件已不存在，无法上传：\n" + task.getTargetFilePath(),
+                    "上传到群晖 NAS", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (!config.getNas().isConfigured()
+                || config.getNas().getProtocol() == com.ytdl.nas.NasConfig.NasProtocol.SMB_STAGING) {
+            int opt = JOptionPane.showConfirmDialog(this,
+                    "请先在「偏好设置」中启用群晖 NAS 并选择 DSM Web API 或 WebDAV 协议。\n是否立即前往设置？",
+                    "群晖 NAS 未配置", JOptionPane.YES_NO_OPTION);
+            if (opt == JOptionPane.YES_OPTION) {
+                switchPage(NavPage.SETTINGS);
+            }
+            return;
+        }
+        String defaultDir = config.getNas().getDefaultRemoteDir();
+        String chosenDir = NasRemoteFolderDialog.chooseFolder(
+                this,
+                taskManager.getNasFileService(),
+                config.getNas(),
+                null,
+                defaultDir);
+        if (chosenDir == null || chosenDir.trim().isEmpty()) {
+            return;
+        }
+        taskManager.enqueueNasUpload(localPayload, chosenDir.trim(), false);
+        appendLog("已加入 NAS 上传队列: " + localPayload.getName() + " -> " + chosenDir.trim());
     }
 
     private void appendLog(String msg) {

@@ -4,6 +4,10 @@ import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
 import com.ytdl.bt.BtConfig;
 import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.NasFileService;
+import com.ytdl.nas.dsm.SynologyApiException;
+import com.ytdl.nas.security.NasTlsException;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -15,10 +19,12 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTextArea;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -71,6 +77,28 @@ public final class SettingsPanel extends JPanel {
     private final Theme.PlaceholderTextField btProxyField;
     private final JCheckBox btDefaultTrackersCheck;
     private final JTextArea btExtraTrackersArea;
+
+    // Synology NAS controls
+    private final JCheckBox nasEnabledCheck;
+    private final JComboBox<String> nasProtocolCombo;
+    private final Theme.PlaceholderTextField nasHostField;
+    private final JSpinner nasPortSpinner;
+    private final JCheckBox nasHttpsCheck;
+    private final Theme.PlaceholderTextField nasUserField;
+    private final JPasswordField nasPasswordField;
+    private final JLabel nasPasswordHintLabel;
+    private final JLabel nasCertStatusLabel;
+    private final JLabel nasTestResultLabel;
+    private final Theme.ModernButton nasTestBtn;
+    private final Theme.PlaceholderTextField nasDefaultRemoteDirField;
+    private final JCheckBox nasAutoUploadCheck;
+    private final JCheckBox nasDeleteLocalCheck;
+    private final JComboBox<String> nasConflictCombo;
+    private final JComboBox<String> nasStagingModeCombo;
+    private final Theme.PlaceholderTextField nasStagingDirField;
+    private final JCheckBox nasEncrypted143Check;
+    private boolean nasClearSavedSecret = false;
+    private String nasPendingTrustedCertSha256 = "";
 
     public SettingsPanel(JFrame owner,
                          GuiConfig config,
@@ -313,6 +341,187 @@ public final class SettingsPanel extends JPanel {
         content.add(btCard);
         content.add(Box.createVerticalStrut(14));
 
+        // --- Card 2.8: Synology NAS Connection & Storage ---
+        NasConfig nasCfg = config.getNas();
+        nasPendingTrustedCertSha256 = nasCfg.getTrustedCertSha256();
+        Theme.RoundedCardPanel nasCard = createSectionCard("群晖 NAS 连接、自动上传与本地暂存");
+        nasCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 640));
+        JPanel nasForm = createGridPanel();
+        gbc = createGbc();
+        r = 0;
+
+        nasEnabledCheck = createDarkCheck(
+                "启用群晖 NAS 集成（文件浏览器、高速拉取、自动上传与 Download Station 挂机）",
+                nasCfg.isEnabled());
+        addRow(nasForm, gbc, r++, "启用 NAS", nasEnabledCheck);
+
+        nasProtocolCombo = new JComboBox<String>(new String[]{
+                "DSM Web API（推荐 · 支持 2FA 与 Download Station 远程挂机）",
+                "WebDAV（通用 HTTPS/HTTP 文件协议）",
+                "仅 SMB/UNC 映射盘本地暂存"
+        });
+        Theme.styleDarkComboBox(nasProtocolCombo);
+        nasProtocolCombo.setPreferredSize(new Dimension(420, 34));
+        nasProtocolCombo.setSelectedIndex(protocolToIndex(nasCfg.getProtocol()));
+        addRow(nasForm, gbc, r++, "连接协议", nasProtocolCombo);
+
+        nasHostField = Theme.createDarkTextField("群晖内网 IP 或域名，例如 192.168.1.100 或 nas.example.com");
+        nasHostField.setText(nasCfg.getHost());
+        int initialPort = nasCfg.getProtocol() == NasConfig.NasProtocol.WEBDAV
+                ? nasCfg.getWebdavPort() : nasCfg.getPort();
+        nasPortSpinner = createDarkSpinner(initialPort, 1, 65535, 82);
+        nasHttpsCheck = createDarkCheck("HTTPS", nasCfg.isUseHttps());
+        JPanel nasAddrRow = new JPanel(new BorderLayout(8, 0));
+        nasAddrRow.setOpaque(false);
+        nasAddrRow.add(nasHostField, BorderLayout.CENTER);
+        JPanel portHttpsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        portHttpsPanel.setOpaque(false);
+        portHttpsPanel.add(mutedLabel("端口:"));
+        portHttpsPanel.add(nasPortSpinner);
+        portHttpsPanel.add(nasHttpsCheck);
+        nasAddrRow.add(portHttpsPanel, BorderLayout.EAST);
+        addRow(nasForm, gbc, r++, "服务器地址", nasAddrRow);
+
+        Runnable syncDefaultNasPort = () -> {
+            int curPort = ((Number) nasPortSpinner.getValue()).intValue();
+            boolean isDefaultPort = curPort == NasConfig.DEFAULT_DSM_HTTPS_PORT
+                    || curPort == NasConfig.DEFAULT_DSM_HTTP_PORT
+                    || curPort == NasConfig.DEFAULT_WEBDAV_HTTPS_PORT
+                    || curPort == NasConfig.DEFAULT_WEBDAV_HTTP_PORT;
+            if (isDefaultPort) {
+                boolean webdav = nasProtocolCombo.getSelectedIndex() == 1;
+                boolean https = nasHttpsCheck.isSelected();
+                int nextPort = webdav
+                        ? (https ? NasConfig.DEFAULT_WEBDAV_HTTPS_PORT : NasConfig.DEFAULT_WEBDAV_HTTP_PORT)
+                        : (https ? NasConfig.DEFAULT_DSM_HTTPS_PORT : NasConfig.DEFAULT_DSM_HTTP_PORT);
+                nasPortSpinner.setValue(nextPort);
+            }
+        };
+        nasProtocolCombo.addActionListener(e -> syncDefaultNasPort.run());
+        nasHttpsCheck.addActionListener(e -> syncDefaultNasPort.run());
+
+        nasUserField = Theme.createDarkTextField("群晖 DSM 用户名");
+        nasUserField.setText(nasCfg.getUsername());
+        nasUserField.setPreferredSize(new Dimension(170, 34));
+
+        nasPasswordField = new JPasswordField();
+        nasPasswordField.setFont(Theme.FONT_BODY);
+        nasPasswordField.setForeground(Theme.TEXT_PRIMARY);
+        nasPasswordField.setBackground(Theme.BG_INPUT);
+        nasPasswordField.setCaretColor(Theme.ACCENT_BLUE);
+        nasPasswordField.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true),
+                BorderFactory.createEmptyBorder(7, 10, 7, 10)
+        ));
+        nasPasswordField.setPreferredSize(new Dimension(180, 34));
+
+        nasPasswordHintLabel = new JLabel();
+        nasPasswordHintLabel.setFont(Theme.FONT_SMALL);
+        refreshNasPasswordHint();
+
+        Theme.ModernButton clearCredsBtn = Theme.ModernButton.dangerGhost("清除凭据");
+        clearCredsBtn.addActionListener(e -> {
+            nasPasswordField.setText("");
+            nasClearSavedSecret = true;
+            config.getNas().setEncryptedSecret("");
+            config.getNas().setEncryptedWebdavSecret("");
+            config.getNas().setEncryptedDeviceToken("");
+            taskManager.getNasFileService().resetSession();
+            refreshNasPasswordHint();
+        });
+
+        JPanel authRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        authRow.setOpaque(false);
+        authRow.add(nasUserField);
+        authRow.add(mutedLabel("密码:"));
+        authRow.add(nasPasswordField);
+        authRow.add(nasPasswordHintLabel);
+        authRow.add(clearCredsBtn);
+        addRow(nasForm, gbc, r++, "账号与凭据", authRow);
+
+        nasCertStatusLabel = new JLabel();
+        nasCertStatusLabel.setFont(Theme.FONT_SMALL);
+        refreshNasCertLabel();
+
+        Theme.ModernButton clearPinBtn = Theme.ModernButton.ghost("清除证书指纹");
+        clearPinBtn.addActionListener(e -> {
+            nasPendingTrustedCertSha256 = "";
+            config.getNas().setTrustedCertSha256("");
+            refreshNasCertLabel();
+        });
+
+        nasTestBtn = Theme.ModernButton.secondary("测试连接");
+        nasTestBtn.addActionListener(e -> runNasConnectionTest(null));
+
+        nasTestResultLabel = new JLabel(" ");
+        nasTestResultLabel.setFont(Theme.FONT_SMALL);
+        nasTestResultLabel.setForeground(Theme.TEXT_MUTED);
+
+        JPanel certRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        certRow.setOpaque(false);
+        certRow.add(nasTestBtn);
+        certRow.add(nasCertStatusLabel);
+        certRow.add(clearPinBtn);
+        addRow(nasForm, gbc, r++, "连通与证书", certRow);
+        addRow(nasForm, gbc, r++, "检测结果", nasTestResultLabel);
+
+        nasDefaultRemoteDirField = Theme.createDarkTextField("例如 /downloads 或 /video");
+        nasDefaultRemoteDirField.setText(nasCfg.getDefaultRemoteDir());
+        Theme.ModernButton browseNasDirBtn = Theme.ModernButton.secondary("浏览 NAS...");
+        browseNasDirBtn.addActionListener(e -> openNasRemoteFolderPicker());
+        addRow(nasForm, gbc, r++, "默认远端目录", wrapWithButton(nasDefaultRemoteDirField, browseNasDirBtn));
+
+        nasAutoUploadCheck = createDarkCheck("视频 / 直链 / BT 下载完成后自动上传到群晖 NAS", nasCfg.isAutoUploadAfterDownload());
+        nasDeleteLocalCheck = createDarkCheck("上传验证成功后自动删除本地副本", nasCfg.isDeleteLocalAfterUpload());
+        nasDeleteLocalCheck.setEnabled(nasCfg.isAutoUploadAfterDownload());
+        nasAutoUploadCheck.addActionListener(e -> nasDeleteLocalCheck.setEnabled(nasAutoUploadCheck.isSelected()));
+        JPanel autoUploadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        autoUploadRow.setOpaque(false);
+        autoUploadRow.add(nasAutoUploadCheck);
+        autoUploadRow.add(nasDeleteLocalCheck);
+        addRow(nasForm, gbc, r++, "完成后自动上传", autoUploadRow);
+
+        nasConflictCombo = new JComboBox<String>(new String[]{
+                "自动重命名（保留旧文件）",
+                "覆盖同名远端文件",
+                "跳过已存在的同名文件"
+        });
+        Theme.styleDarkComboBox(nasConflictCombo);
+        nasConflictCombo.setPreferredSize(new Dimension(220, 32));
+        nasConflictCombo.setSelectedIndex(conflictToIndex(nasCfg.getConflictPolicy()));
+
+        nasStagingModeCombo = new JComboBox<String>(new String[]{
+                "自动检测 UNC/映射盘（推荐）",
+                "始终先本地暂存再写入",
+                "禁用本地暂存"
+        });
+        Theme.styleDarkComboBox(nasStagingModeCombo);
+        nasStagingModeCombo.setPreferredSize(new Dimension(220, 32));
+        nasStagingModeCombo.setSelectedIndex(stagingToIndex(nasCfg.getStagingMode()));
+
+        JPanel nasPolicyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        nasPolicyRow.setOpaque(false);
+        nasPolicyRow.add(mutedLabel("远端冲突:"));
+        nasPolicyRow.add(nasConflictCombo);
+        nasPolicyRow.add(mutedLabel("SMB 暂存:"));
+        nasPolicyRow.add(nasStagingModeCombo);
+        addRow(nasForm, gbc, r++, "策略与暂存", nasPolicyRow);
+
+        nasStagingDirField = Theme.createDarkTextField("留空默认 ~/.ytdl/staging（绝不使用系统临时目录 %TEMP%）");
+        nasStagingDirField.setText(nasCfg.getLocalStagingDir());
+        Theme.ModernButton browseStagingBtn = Theme.ModernButton.secondary("浏览...");
+        browseStagingBtn.addActionListener(e -> chooseDirectory(nasStagingDirField));
+        addRow(nasForm, gbc, r++, "本地暂存目录", wrapWithButton(nasStagingDirField, browseStagingBtn));
+
+        nasEncrypted143Check = createDarkCheck(
+                "群晖加密共享文件夹模式（严格截断文件名 ≤ 143 字节 UTF-8，防止 eCryptfs 写入报错）",
+                nasCfg.isSynologyEncryptedMode());
+        addRow(nasForm, gbc, r++, "加密目录兼容", nasEncrypted143Check);
+
+        nasCard.add(nasForm, BorderLayout.CENTER);
+        content.add(nasCard);
+        content.add(Box.createVerticalStrut(14));
+
         // --- Card 3: Bilibili Account ---
         Theme.RoundedCardPanel biliCard = createSectionCard("Bilibili 账号会话");
         JPanel biliBody = new JPanel(new BorderLayout(12, 0));
@@ -389,6 +598,29 @@ public final class SettingsPanel extends JPanel {
         btProxyField.setText(bt.getBtProxyUrl());
         btDefaultTrackersCheck.setSelected(bt.isUseDefaultTrackers());
         btExtraTrackersArea.setText(bt.getExtraTrackers());
+
+        NasConfig nas = config.getNas();
+        nasEnabledCheck.setSelected(nas.isEnabled());
+        nasProtocolCombo.setSelectedIndex(protocolToIndex(nas.getProtocol()));
+        nasHostField.setText(nas.getHost());
+        nasHttpsCheck.setSelected(nas.isUseHttps());
+        nasPortSpinner.setValue(nas.getProtocol() == NasConfig.NasProtocol.WEBDAV
+                ? nas.getWebdavPort() : nas.getPort());
+        nasUserField.setText(nas.getUsername());
+        nasPasswordField.setText("");
+        nasClearSavedSecret = false;
+        nasPendingTrustedCertSha256 = nas.getTrustedCertSha256();
+        refreshNasPasswordHint();
+        refreshNasCertLabel();
+        nasDefaultRemoteDirField.setText(nas.getDefaultRemoteDir());
+        nasAutoUploadCheck.setSelected(nas.isAutoUploadAfterDownload());
+        nasDeleteLocalCheck.setSelected(nas.isDeleteLocalAfterUpload());
+        nasDeleteLocalCheck.setEnabled(nas.isAutoUploadAfterDownload());
+        nasConflictCombo.setSelectedIndex(conflictToIndex(nas.getConflictPolicy()));
+        nasStagingModeCombo.setSelectedIndex(stagingToIndex(nas.getStagingMode()));
+        nasStagingDirField.setText(nas.getLocalStagingDir());
+        nasEncrypted143Check.setSelected(nas.isSynologyEncryptedMode());
+
         refreshBilibiliStatus();
     }
 
@@ -478,6 +710,54 @@ public final class SettingsPanel extends JPanel {
         bt.setUseDefaultTrackers(btDefaultTrackersCheck.isSelected());
         bt.setExtraTrackers(btExtraTrackersArea.getText());
         bt.normalize();
+
+        NasConfig nas = config.getNas();
+        nas.setEnabled(nasEnabledCheck.isSelected());
+        NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectedIndex());
+        nas.setProtocol(proto);
+        nas.setHost(nasHostField.getText().trim());
+        nas.setUseHttps(nasHttpsCheck.isSelected());
+        int chosenPort = ((Number) nasPortSpinner.getValue()).intValue();
+        if (proto == NasConfig.NasProtocol.WEBDAV) {
+            nas.setWebdavPort(chosenPort);
+        } else {
+            nas.setPort(chosenPort);
+        }
+        nas.setUsername(nasUserField.getText().trim());
+        nas.setTrustedCertSha256(nasPendingTrustedCertSha256);
+        nas.setDefaultRemoteDir(nasDefaultRemoteDirField.getText().trim());
+        nas.setAutoUploadAfterDownload(nasAutoUploadCheck.isSelected());
+        nas.setDeleteLocalAfterUpload(nasAutoUploadCheck.isSelected() && nasDeleteLocalCheck.isSelected());
+        nas.setConflictPolicy(indexToConflict(nasConflictCombo.getSelectedIndex()));
+        nas.setStagingMode(indexToStaging(nasStagingModeCombo.getSelectedIndex()));
+        nas.setLocalStagingDir(nasStagingDirField.getText().trim());
+        nas.setSynologyEncryptedMode(nasEncrypted143Check.isSelected());
+
+        char[] rawPwd = nasPasswordField.getPassword();
+        if (rawPwd != null && rawPwd.length > 0) {
+            String plainPwd = new String(rawPwd);
+            java.util.Arrays.fill(rawPwd, '\0');
+            try {
+                String encrypted = taskManager.getNasFileService().getSecretStore().encrypt(plainPwd);
+                nas.setEncryptedSecret(encrypted);
+                nas.setEncryptedWebdavSecret(encrypted);
+                nasClearSavedSecret = false;
+                nasPasswordField.setText("");
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, "加密保存 NAS 密码失败: " + ex.getMessage(),
+                        "安全存储错误", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+        } else if (nasClearSavedSecret) {
+            nas.setEncryptedSecret("");
+            nas.setEncryptedWebdavSecret("");
+            nas.setEncryptedDeviceToken("");
+            nasClearSavedSecret = false;
+        }
+        nas.normalize();
+        taskManager.getNasFileService().resetSession();
+        refreshNasPasswordHint();
+        refreshNasCertLabel();
 
         try {
             config.resolveProxyConfig();
@@ -615,5 +895,219 @@ public final class SettingsPanel extends JPanel {
         if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
             target.setText(fc.getSelectedFile().getAbsolutePath());
         }
+    }
+
+    private NasConfig buildPreviewNasConfig() {
+        NasConfig preview = new NasConfig();
+        NasConfig current = config.getNas();
+        preview.setEnabled(true);
+        NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectedIndex());
+        preview.setProtocol(proto);
+        preview.setHost(nasHostField.getText().trim());
+        preview.setUseHttps(nasHttpsCheck.isSelected());
+        int port = ((Number) nasPortSpinner.getValue()).intValue();
+        if (proto == NasConfig.NasProtocol.WEBDAV) {
+            preview.setWebdavPort(port);
+            preview.setPort(current.getPort());
+        } else {
+            preview.setPort(port);
+            preview.setWebdavPort(current.getWebdavPort());
+        }
+        preview.setWebdavBasePath(current.getWebdavBasePath());
+        preview.setUsername(nasUserField.getText().trim());
+        preview.setEncryptedSecret(nasClearSavedSecret ? "" : current.getEncryptedSecret());
+        preview.setEncryptedWebdavSecret(nasClearSavedSecret ? "" : current.getEncryptedWebdavSecret());
+        preview.setEncryptedDeviceToken(nasClearSavedSecret ? "" : current.getEncryptedDeviceToken());
+        preview.setDeviceName(current.getDeviceName());
+        preview.setTrustedCertSha256(nasPendingTrustedCertSha256);
+        preview.setNasProxyUrl(current.getNasProxyUrl());
+        preview.setDefaultRemoteDir(nasDefaultRemoteDirField.getText().trim());
+        preview.normalize();
+        return preview;
+    }
+
+    private String readTempPasswordOverride() {
+        char[] chars = nasPasswordField.getPassword();
+        if (chars == null || chars.length == 0) {
+            return null;
+        }
+        String pwd = new String(chars);
+        java.util.Arrays.fill(chars, '\0');
+        return pwd;
+    }
+
+    private void runNasConnectionTest(final String otpCode) {
+        final NasConfig preview = buildPreviewNasConfig();
+        if (preview.getProtocol() != NasConfig.NasProtocol.SMB_STAGING && preview.getHost().isEmpty()) {
+            nasTestResultLabel.setForeground(Theme.ACCENT_AMBER);
+            nasTestResultLabel.setText("请先填写群晖 NAS 主机地址或局域网 IP");
+            return;
+        }
+        final String pwdOverride = readTempPasswordOverride();
+        nasTestBtn.setEnabled(false);
+        nasTestResultLabel.setForeground(Theme.TEXT_SECONDARY);
+        nasTestResultLabel.setText("正在连接群晖 NAS 进行检测...");
+
+        new SwingWorker<NasFileService.ConnectionTestResult, Void>() {
+            @Override
+            protected NasFileService.ConnectionTestResult doInBackground() throws Exception {
+                return taskManager.getNasFileService().testConnection(preview, pwdOverride, otpCode);
+            }
+
+            @Override
+            protected void done() {
+                nasTestBtn.setEnabled(true);
+                try {
+                    NasFileService.ConnectionTestResult res = get();
+                    // Persist newly received trusted device token (did) back into live config
+                    if (res.isSavedTrustedDeviceToken() && !preview.getEncryptedDeviceToken().isEmpty()) {
+                        config.getNas().setEncryptedDeviceToken(preview.getEncryptedDeviceToken());
+                        config.save();
+                    }
+                    String text = "✓ " + res.getSummary();
+                    if (!res.getWarning().isEmpty()) {
+                        text += "  [提示: " + res.getWarning() + "]";
+                    }
+                    nasTestResultLabel.setForeground(Theme.PILL_GREEN_FG);
+                    nasTestResultLabel.setText(text);
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    if (cause instanceof NasTlsException) {
+                        NasTlsException tlsEx = (NasTlsException) cause;
+                        if (NasCertTrustDialog.showAndConfirm(SettingsPanel.this, tlsEx)) {
+                            nasPendingTrustedCertSha256 = tlsEx.getSha256Fingerprint();
+                            config.getNas().setTrustedCertSha256(nasPendingTrustedCertSha256);
+                            config.save();
+                            refreshNasCertLabel();
+                            runNasConnectionTest(otpCode);
+                            return;
+                        }
+                        nasTestResultLabel.setForeground(Theme.ACCENT_AMBER);
+                        nasTestResultLabel.setText("已取消信任自签名证书");
+                        return;
+                    }
+                    if (cause instanceof SynologyApiException && ((SynologyApiException) cause).isOtpRequired()) {
+                        String code = NasOtpDialog.promptOtp(SettingsPanel.this, preview.getUsername());
+                        if (code != null && !code.isEmpty()) {
+                            runNasConnectionTest(code);
+                            return;
+                        }
+                        nasTestResultLabel.setForeground(Theme.ACCENT_AMBER);
+                        nasTestResultLabel.setText("已取消双重验证 (2FA)");
+                        return;
+                    }
+                    nasTestResultLabel.setForeground(Theme.ACCENT_RED);
+                    nasTestResultLabel.setText("连接失败: " + (cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName()));
+                }
+            }
+        }.execute();
+    }
+
+    private void openNasRemoteFolderPicker() {
+        NasConfig preview = buildPreviewNasConfig();
+        if (preview.getProtocol() == NasConfig.NasProtocol.SMB_STAGING) {
+            JOptionPane.showMessageDialog(this, "当前协议为仅 SMB 暂存模式，无需选择远端目录。",
+                    "提示", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (preview.getHost().isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请先填写群晖 NAS 服务器地址。",
+                    "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String chosen = NasRemoteFolderDialog.chooseFolder(
+                this,
+                taskManager.getNasFileService(),
+                preview,
+                readTempPasswordOverride(),
+                nasDefaultRemoteDirField.getText().trim());
+        if (chosen != null && !chosen.isEmpty()) {
+            nasDefaultRemoteDirField.setText(chosen);
+        }
+    }
+
+    private void refreshNasPasswordHint() {
+        boolean hasSaved = !nasClearSavedSecret
+                && (!config.getNas().getEncryptedSecret().isEmpty()
+                || !config.getNas().getEncryptedWebdavSecret().isEmpty());
+        if (hasSaved) {
+            nasPasswordHintLabel.setForeground(Theme.PILL_GREEN_FG);
+            nasPasswordHintLabel.setText("已加密保存（留空不变）");
+        } else {
+            nasPasswordHintLabel.setForeground(Theme.TEXT_MUTED);
+            nasPasswordHintLabel.setText("未保存密码");
+        }
+    }
+
+    private void refreshNasCertLabel() {
+        if (nasPendingTrustedCertSha256 != null && !nasPendingTrustedCertSha256.trim().isEmpty()) {
+            String fp = nasPendingTrustedCertSha256.trim();
+            String shortFp = fp.length() > 26 ? fp.substring(0, 26) + "..." : fp;
+            nasCertStatusLabel.setForeground(Theme.PILL_GREEN_FG);
+            nasCertStatusLabel.setText("已固定 SHA-256: " + shortFp);
+        } else {
+            nasCertStatusLabel.setForeground(Theme.TEXT_MUTED);
+            nasCertStatusLabel.setText("未固定证书（首次 HTTPS 连接弹窗验证）");
+        }
+    }
+
+    private static int protocolToIndex(NasConfig.NasProtocol p) {
+        if (p == NasConfig.NasProtocol.WEBDAV) {
+            return 1;
+        }
+        if (p == NasConfig.NasProtocol.SMB_STAGING) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static NasConfig.NasProtocol indexToProtocol(int idx) {
+        if (idx == 1) {
+            return NasConfig.NasProtocol.WEBDAV;
+        }
+        if (idx == 2) {
+            return NasConfig.NasProtocol.SMB_STAGING;
+        }
+        return NasConfig.NasProtocol.DSM_API;
+    }
+
+    private static int conflictToIndex(NasConfig.RemoteConflictPolicy p) {
+        if (p == NasConfig.RemoteConflictPolicy.OVERWRITE) {
+            return 1;
+        }
+        if (p == NasConfig.RemoteConflictPolicy.SKIP) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static NasConfig.RemoteConflictPolicy indexToConflict(int idx) {
+        if (idx == 1) {
+            return NasConfig.RemoteConflictPolicy.OVERWRITE;
+        }
+        if (idx == 2) {
+            return NasConfig.RemoteConflictPolicy.SKIP;
+        }
+        return NasConfig.RemoteConflictPolicy.AUTO_RENAME;
+    }
+
+    private static int stagingToIndex(NasConfig.StagingMode m) {
+        if (m == NasConfig.StagingMode.ALWAYS) {
+            return 1;
+        }
+        if (m == NasConfig.StagingMode.DISABLED) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static NasConfig.StagingMode indexToStaging(int idx) {
+        if (idx == 1) {
+            return NasConfig.StagingMode.ALWAYS;
+        }
+        if (idx == 2) {
+            return NasConfig.StagingMode.DISABLED;
+        }
+        return NasConfig.StagingMode.AUTO;
     }
 }
