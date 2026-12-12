@@ -49,6 +49,10 @@ public final class GuiConfig {
     private boolean minimizeToTrayOnClose = true;
     private boolean desktopNotificationsEnabled = true;
     private boolean clipboardMonitorEnabled = false;
+    private boolean downloadSubtitles = false;
+    private boolean downloadDanmaku = false;
+    private boolean downloadThumbnail = false;
+    private boolean autoYtDlpFallback = true;
     private BtConfig bt = new BtConfig();
     private NasConfig nas = new NasConfig();
 
@@ -324,6 +328,38 @@ public final class GuiConfig {
 
     public void setClipboardMonitorEnabled(boolean clipboardMonitorEnabled) {
         this.clipboardMonitorEnabled = clipboardMonitorEnabled;
+    }
+
+    public boolean isDownloadSubtitles() {
+        return downloadSubtitles;
+    }
+
+    public void setDownloadSubtitles(boolean downloadSubtitles) {
+        this.downloadSubtitles = downloadSubtitles;
+    }
+
+    public boolean isDownloadDanmaku() {
+        return downloadDanmaku;
+    }
+
+    public void setDownloadDanmaku(boolean downloadDanmaku) {
+        this.downloadDanmaku = downloadDanmaku;
+    }
+
+    public boolean isDownloadThumbnail() {
+        return downloadThumbnail;
+    }
+
+    public void setDownloadThumbnail(boolean downloadThumbnail) {
+        this.downloadThumbnail = downloadThumbnail;
+    }
+
+    public boolean isAutoYtDlpFallback() {
+        return autoYtDlpFallback;
+    }
+
+    public void setAutoYtDlpFallback(boolean autoYtDlpFallback) {
+        this.autoYtDlpFallback = autoYtDlpFallback;
     }
 
     public BtConfig getBt() {

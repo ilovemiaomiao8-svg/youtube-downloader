@@ -9,8 +9,10 @@ import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.dsm.SynologyApiException;
 import com.ytdl.nas.security.NasTlsException;
+import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.update.UpdateChecker;
 import com.ytdl.update.UpdateInfo;
+import com.ytdl.util.FormatUtils;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -116,6 +118,15 @@ public final class SettingsPanel extends VBox {
     private final CheckBox autoCheckUpdatesCheck;
     private final Button checkUpdateBtn;
     private final Label updateStatusLabel;
+
+    // Media Extras & Optional Engines
+    private final CheckBox downloadSubtitlesCheck;
+    private final CheckBox downloadDanmakuCheck;
+    private final CheckBox downloadThumbnailCheck;
+    private final CheckBox autoYtDlpFallbackCheck;
+    private final Button installYtDlpBtn;
+    private final Button installFfmpegBtn;
+    private final Label toolsStatusLabel;
 
     public SettingsPanel(GuiConfig config,
                          DownloadTaskManager taskManager,
@@ -541,6 +552,39 @@ public final class SettingsPanel extends VBox {
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.updates"), updateGrid));
 
+        // --- Card 8: Media Extras & Optional Engines (yt-dlp / FFmpeg) ---
+        GridPane mediaGrid = createFormGrid();
+        r = 0;
+
+        downloadSubtitlesCheck = new CheckBox(I18n.t("settings.media.subtitles"));
+        downloadSubtitlesCheck.setSelected(config.isDownloadSubtitles());
+        downloadDanmakuCheck = new CheckBox(I18n.t("settings.media.danmaku"));
+        downloadDanmakuCheck.setSelected(config.isDownloadDanmaku());
+        downloadThumbnailCheck = new CheckBox(I18n.t("settings.media.thumbnail"));
+        downloadThumbnailCheck.setSelected(config.isDownloadThumbnail());
+        autoYtDlpFallbackCheck = new CheckBox(I18n.t("settings.media.ytdlp_fallback"));
+        autoYtDlpFallbackCheck.setSelected(config.isAutoYtDlpFallback());
+        VBox mediaChecks = new VBox(6,
+                downloadSubtitlesCheck, downloadDanmakuCheck, downloadThumbnailCheck, autoYtDlpFallbackCheck);
+        addRow(mediaGrid, r++, I18n.t("settings.media.extras_label"), mediaChecks);
+
+        installYtDlpBtn = Theme.secondaryButton(I18n.t("settings.tools.install_ytdlp"));
+        installYtDlpBtn.setOnAction(e -> installManagedYtDlp());
+
+        installFfmpegBtn = Theme.secondaryButton(I18n.t("settings.tools.install_ffmpeg"));
+        installFfmpegBtn.setOnAction(e -> installManagedFfmpeg());
+
+        toolsStatusLabel = new Label("");
+        toolsStatusLabel.getStyleClass().add("muted-label");
+        toolsStatusLabel.setWrapText(true);
+        refreshToolsStatusLabel();
+
+        FlowPane toolsRow = new FlowPane(10, 8, installYtDlpBtn, installFfmpegBtn, toolsStatusLabel);
+        toolsRow.setAlignment(Pos.CENTER_LEFT);
+        addRow(mediaGrid, r++, I18n.t("settings.tools.label"), toolsRow);
+
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.media_tools"), mediaGrid));
+
         ScrollPane scroll = new ScrollPane(content);
         scroll.getStyleClass().add("clean-scroll");
         scroll.setFitToWidth(true);
@@ -612,6 +656,11 @@ public final class SettingsPanel extends VBox {
         nasStagingDirField.setText(nas.getLocalStagingDir());
         nasEncrypted143Check.setSelected(nas.isSynologyEncryptedMode());
         autoCheckUpdatesCheck.setSelected(config.isAutoCheckUpdates());
+        downloadSubtitlesCheck.setSelected(config.isDownloadSubtitles());
+        downloadDanmakuCheck.setSelected(config.isDownloadDanmaku());
+        downloadThumbnailCheck.setSelected(config.isDownloadThumbnail());
+        autoYtDlpFallbackCheck.setSelected(config.isAutoYtDlpFallback());
+        refreshToolsStatusLabel();
 
         refreshBilibiliStatus();
     }
@@ -663,6 +712,75 @@ public final class SettingsPanel extends VBox {
                 });
             }
         }, "ytdl-manual-update-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void refreshToolsStatusLabel() {
+        boolean hasYtDlp = ExternalToolsManager.resolveYtDlpExecutable() != null;
+        boolean hasFfmpeg = ExternalToolsManager.resolveFfmpegExecutable(config.getFfmpegPath()) != null;
+        String ytStr = hasYtDlp ? I18n.t("settings.tools.installed") : I18n.t("settings.tools.not_installed");
+        String ffStr = hasFfmpeg ? I18n.t("settings.tools.installed") : I18n.t("settings.tools.not_installed");
+        toolsStatusLabel.setTextFill((hasYtDlp && hasFfmpeg) ? Theme.PILL_GREEN_FG : Theme.TEXT_SECONDARY);
+        toolsStatusLabel.setText(I18n.t("settings.tools.status", ytStr, ffStr));
+    }
+
+    private void installManagedYtDlp() {
+        installYtDlpBtn.setDisable(true);
+        toolsStatusLabel.setTextFill(Theme.PILL_BLUE_FG);
+        toolsStatusLabel.setText(I18n.t("settings.tools.downloading", "yt-dlp", "0 B"));
+        Thread t = new Thread(() -> {
+            try {
+                ExternalToolsManager mgr = new ExternalToolsManager(config.resolveProxyConfig());
+                mgr.installOrUpdateYtDlp((done, total) -> Platform.runLater(() ->
+                        toolsStatusLabel.setText(I18n.t("settings.tools.downloading", "yt-dlp",
+                                FormatUtils.formatBytes(done)))));
+                Platform.runLater(() -> {
+                    installYtDlpBtn.setDisable(false);
+                    refreshToolsStatusLabel();
+                    if (onSavedCallback != null) {
+                        onSavedCallback.run();
+                    }
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    installYtDlpBtn.setDisable(false);
+                    toolsStatusLabel.setTextFill(Theme.ACCENT_RED);
+                    toolsStatusLabel.setText(I18n.t("settings.tools.fail", "yt-dlp", msg));
+                });
+            }
+        }, "ytdl-install-ytdlp");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void installManagedFfmpeg() {
+        installFfmpegBtn.setDisable(true);
+        toolsStatusLabel.setTextFill(Theme.PILL_BLUE_FG);
+        toolsStatusLabel.setText(I18n.t("settings.tools.downloading", "FFmpeg", "0 B"));
+        Thread t = new Thread(() -> {
+            try {
+                ExternalToolsManager mgr = new ExternalToolsManager(config.resolveProxyConfig());
+                mgr.installOrUpdateFfmpegWindows((done, total) -> Platform.runLater(() ->
+                        toolsStatusLabel.setText(I18n.t("settings.tools.downloading", "FFmpeg",
+                                FormatUtils.formatBytes(done)))));
+                Platform.runLater(() -> {
+                    installFfmpegBtn.setDisable(false);
+                    refreshToolsStatusLabel();
+                    if (onSavedCallback != null) {
+                        onSavedCallback.run();
+                    }
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    installFfmpegBtn.setDisable(false);
+                    toolsStatusLabel.setTextFill(Theme.ACCENT_RED);
+                    toolsStatusLabel.setText(I18n.t("settings.tools.fail", "FFmpeg", msg));
+                });
+            }
+        }, "ytdl-install-ffmpeg");
         t.setDaemon(true);
         t.start();
     }
@@ -726,6 +844,10 @@ public final class SettingsPanel extends VBox {
         config.setDirectMaxDownBytesPerSec(directMaxRate);
         config.setBlockPrivateNet(blockPrivateNetCheck.isSelected());
         config.setAutoCheckUpdates(autoCheckUpdatesCheck.isSelected());
+        config.setDownloadSubtitles(downloadSubtitlesCheck.isSelected());
+        config.setDownloadDanmaku(downloadDanmakuCheck.isSelected());
+        config.setDownloadThumbnail(downloadThumbnailCheck.isSelected());
+        config.setAutoYtDlpFallback(autoYtDlpFallbackCheck.isSelected());
 
         BtConfig bt = config.getBt();
         bt.setListenPort(getIntSpinnerValue(btPortSpinner));

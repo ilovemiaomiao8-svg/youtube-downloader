@@ -60,6 +60,7 @@ public final class InputClassifier {
         BITTORRENT,
         BILIBILI,
         YOUTUBE,
+        HLS_STREAM,
         DIRECT_HTTP,
         BATCH_LIST,
         UNKNOWN
@@ -158,6 +159,9 @@ public final class InputClassifier {
                 }
                 if (BtInputParser.isRemoteTorrentUrl(httpCandidate)) {
                     return new Result(InputType.BITTORRENT, httpCandidate, "remote .torrent URL");
+                }
+                if (isHlsStreamUrl(uri)) {
+                    return new Result(InputType.HLS_STREAM, httpCandidate, "HLS M3U8 stream URL");
                 }
                 return new Result(InputType.DIRECT_HTTP, httpCandidate, "generic HTTP/HTTPS URL");
             }
@@ -325,6 +329,54 @@ public final class InputClassifier {
         } catch (URISyntaxException e) {
             return null;
         }
+    }
+
+    private static boolean isHlsStreamUrl(URI uri) {
+        if (uri == null) {
+            return false;
+        }
+        String path = uri.getPath();
+        if (path != null && path.toLowerCase(Locale.ROOT).endsWith(".m3u8")) {
+            return true;
+        }
+        String query = uri.getQuery();
+        return query != null && query.toLowerCase(Locale.ROOT).contains(".m3u8");
+    }
+
+    /**
+     * Returns true if {@code rawUrl} belongs to a well-known external video/audio platform
+     * supported by optional managed {@code yt-dlp} (e.g. X/Twitter, TikTok, Douyin, Instagram,
+     * Twitch, Vimeo, SoundCloud, Reddit, Facebook, Dailymotion, NicoVideo).
+     */
+    public static boolean isExternalMediaSiteUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return false;
+        }
+        URI uri = tryCreateHttpUri(rawUrl.trim());
+        if (uri == null || uri.getHost() == null) {
+            return false;
+        }
+        String h = uri.getHost().toLowerCase(Locale.ROOT);
+        return matchesDomain(h, "twitter.com")
+                || matchesDomain(h, "x.com")
+                || matchesDomain(h, "tiktok.com")
+                || matchesDomain(h, "douyin.com")
+                || matchesDomain(h, "iesdouyin.com")
+                || matchesDomain(h, "instagram.com")
+                || matchesDomain(h, "twitch.tv")
+                || matchesDomain(h, "vimeo.com")
+                || matchesDomain(h, "dailymotion.com")
+                || matchesDomain(h, "nicovideo.jp")
+                || matchesDomain(h, "soundcloud.com")
+                || matchesDomain(h, "reddit.com")
+                || matchesDomain(h, "facebook.com")
+                || matchesDomain(h, "fb.watch")
+                || matchesDomain(h, "xiaohongshu.com")
+                || matchesDomain(h, "weibo.com");
+    }
+
+    private static boolean matchesDomain(String host, String root) {
+        return host.equals(root) || host.endsWith("." + root);
     }
 
     private static boolean isMediaCdnHost(String lowerHost) {

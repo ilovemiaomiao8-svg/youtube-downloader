@@ -142,6 +142,8 @@ public final class ClipboardToastDialog {
                 return "Bilibili";
             case BITTORRENT:
                 return "BT";
+            case HLS_STREAM:
+                return "HLS";
             case DIRECT_HTTP:
                 return "HTTP";
             default:

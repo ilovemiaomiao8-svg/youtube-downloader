@@ -14,9 +14,12 @@ import com.ytdl.download.DownloadAuthExpiredException;
 import com.ytdl.download.DownloadCancelledException;
 import com.ytdl.download.DownloadControl;
 import com.ytdl.download.DownloadPausedException;
+import com.ytdl.download.HlsDownloader;
 import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.ProgressListener;
 import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.media.PlaylistExtractor;
+import com.ytdl.media.PlaylistInfo;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.SynologyPathUtil;
@@ -28,6 +31,9 @@ import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.HttpStatusException;
 import com.ytdl.net.InputClassifier;
+import com.ytdl.tools.ExternalToolsManager;
+import com.ytdl.tools.YtDlpFallbackRunner;
+import com.ytdl.util.FilenameSanitizer;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.FormatSelector;
 import com.ytdl.youtube.VideoInfo;
@@ -316,8 +322,17 @@ public final class DownloadTaskManager {
             }
             InputClassifier.InputType type = item.getType();
             String normalized = item.getNormalizedInput();
-            if (type == InputClassifier.InputType.DIRECT_HTTP) {
-                enqueueDirect(normalized, null, null, null, null, outputDir);
+            if (type == InputClassifier.InputType.HLS_STREAM) {
+                enqueueHls(normalized, null, null, outputDir);
+                enqueued++;
+            } else if (type == InputClassifier.InputType.DIRECT_HTTP) {
+                if (config.isAutoYtDlpFallback()
+                        && InputClassifier.isExternalMediaSiteUrl(normalized)
+                        && ExternalToolsManager.resolveYtDlpExecutable() != null) {
+                    enqueueExternalMedia(normalized, quality, outputDir);
+                } else {
+                    enqueueDirect(normalized, null, null, null, null, outputDir);
+                }
                 enqueued++;
             } else if (type == InputClassifier.InputType.BITTORRENT) {
                 enqueueBt(normalized, null, null, outputDir);
@@ -338,6 +353,105 @@ public final class DownloadTaskManager {
     public DirectFileMetadata probeDirect(String url, Map<String, String> headers) throws IOException {
         DirectFileService directService = createDirectService();
         return directService.probe(url, headers, resolveCookiePath());
+    }
+
+    /**
+     * Checks whether {@code url} represents a multi-item YouTube playlist or Bilibili multi-P /
+     * collection / bangumi season. Returns {@code null} for single videos.
+     */
+    public PlaylistInfo fetchPlaylistIfMulti(String url, InputClassifier.InputType type) {
+        try {
+            DownloadService svc = createService();
+            String biliCookie = com.ytdl.bilibili.BilibiliSessionStore.loadSavedCookieHeader();
+            String ytCookie = (config.getCookiesPath() != null && !config.getCookiesPath().trim().isEmpty())
+                    ? com.ytdl.net.CookieLoader.loadYouTubeCookieHeader(new File(config.getCookiesPath().trim()))
+                    : null;
+            PlaylistExtractor extractor = new PlaylistExtractor(svc.getHttpHelper(), biliCookie, ytCookie);
+            if (type == InputClassifier.InputType.BILIBILI) {
+                PlaylistInfo info = extractor.fetchBilibiliPlaylist(url);
+                return (info != null && info.isMultiItem()) ? info : null;
+            }
+            if (type == InputClassifier.InputType.YOUTUBE
+                    && PlaylistExtractor.extractYouTubePlaylistId(url) != null) {
+                PlaylistInfo info = extractor.fetchYouTubePlaylist(url);
+                return (info != null && info.isMultiItem()) ? info : null;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Enqueues a native multi-threaded HLS ({@code .m3u8}) stream download task.
+     */
+    public DownloadTask enqueueHls(String m3u8Url,
+                                   String customFilename,
+                                   Map<String, String> customHeaders,
+                                   String outputDir) {
+        String normalizedUrl = InputClassifier.cleanInput(m3u8Url);
+        String dir = (outputDir != null && !outputDir.trim().isEmpty()) ? outputDir.trim() : config.getOutputDir();
+        String baseName = (customFilename != null && !customFilename.trim().isEmpty())
+                ? customFilename.trim()
+                : extractFallbackDisplayName(normalizedUrl).replaceAll("(?i)\\.m3u8$", "");
+        if (baseName.isEmpty()) {
+            baseName = "hls_stream_" + (System.currentTimeMillis() % 100000);
+        }
+        String fileName = baseName.toLowerCase(Locale.ROOT).endsWith(".ts")
+                || baseName.toLowerCase(Locale.ROOT).endsWith(".mp4")
+                ? baseName : (baseName + ".ts");
+
+        DownloadTask task = new DownloadTask(
+                normalizedUrl,
+                fileName,
+                extractHost(normalizedUrl) != null ? extractHost(normalizedUrl) : "HLS",
+                "HLS",
+                "hls",
+                null,
+                "HLS · M3U8",
+                dir,
+                new File(dir, FilenameSanitizer.sanitize(fileName, "hls_stream.ts")).getAbsolutePath()
+        );
+        task.setSourceType(DownloadTask.SourceType.HLS);
+        task.setPreferredFilename(fileName);
+        task.setCustomHeaders(customHeaders);
+
+        tasks.add(0, task);
+        persistTasks();
+        fireTaskListChanged();
+        fireLog("已加入 HLS 流媒体下载队列: " + fileName);
+        submitTask(task);
+        return task;
+    }
+
+    /**
+     * Enqueues a media task powered by optional managed/PATH {@code yt-dlp} (for 1000+ external sites).
+     */
+    public DownloadTask enqueueExternalMedia(String url, String quality, String outputDir) {
+        String normalizedUrl = InputClassifier.cleanInput(url);
+        String dir = (outputDir != null && !outputDir.trim().isEmpty()) ? outputDir.trim() : config.getOutputDir();
+        String q = (quality != null && !quality.trim().isEmpty()) ? quality.trim() : "best";
+        String host = extractHost(normalizedUrl);
+        String title = (host != null ? host + " · " : "") + extractFallbackDisplayName(normalizedUrl);
+
+        DownloadTask task = new DownloadTask(
+                normalizedUrl,
+                title,
+                host != null ? host : "yt-dlp",
+                "yt-dlp",
+                q,
+                null,
+                "yt-dlp · " + q,
+                dir,
+                null
+        );
+        task.setSourceType(DownloadTask.SourceType.EXTERNAL_YTDLP);
+
+        tasks.add(0, task);
+        persistTasks();
+        fireTaskListChanged();
+        fireLog("已加入扩展引擎 (yt-dlp) 任务: " + normalizedUrl);
+        submitTask(task);
+        return task;
     }
 
     private DirectFileService createDirectService() {
@@ -724,6 +838,14 @@ public final class DownloadTaskManager {
             executeBtTask(task);
             return;
         }
+        if (task.isHlsTask()) {
+            executeHlsTask(task);
+            return;
+        }
+        if (task.isExternalYtDlpTask()) {
+            executeExternalYtDlpTask(task);
+            return;
+        }
         if (task.isDirectTask()) {
             executeDirectTask(task);
             return;
@@ -889,6 +1011,15 @@ public final class DownloadTaskManager {
             if (control.isCancelled()) {
                 return;
             }
+            // Resilient auto-fallback to managed/PATH yt-dlp if built-in video extractor fails
+            Path ytDlpExe = config.isAutoYtDlpFallback() ? ExternalToolsManager.resolveYtDlpExecutable() : null;
+            if (ytDlpExe != null && (task.getSourceType() == DownloadTask.SourceType.YOUTUBE
+                    || task.getSourceType() == DownloadTask.SourceType.BILIBILI)) {
+                fireLog("内置解析失败 (" + e.getMessage() + ")，自动回退至 yt-dlp 引擎继续下载...");
+                if (runYtDlpForTask(task, ytDlpExe, control)) {
+                    return;
+                }
+            }
             task.setStatus(DownloadTask.Status.FAILED);
             task.setSpeedBytesPerSec(0);
             task.setEtaSeconds(-1);
@@ -902,6 +1033,211 @@ public final class DownloadTaskManager {
             fireLog("任务失败 [" + task.getTitle() + "]: " + msg);
         } finally {
             runningFutures.remove(task.getId());
+        }
+    }
+
+    private void executeHlsTask(final DownloadTask task) {
+        final DownloadControl control = task.getControl();
+        try {
+            if (control.isCancelled()) {
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            task.setStatus(DownloadTask.Status.DOWNLOADING);
+            task.setStageLabel("正在解析并下载 HLS (.m3u8) 分片...");
+            fireTaskUpdated(task);
+
+            HttpHelper http = new HttpHelper(config.resolveProxyConfig())
+                    .withCookieFile(resolveCookiePath())
+                    .withBlockPrivateNet(config.isBlockPrivateNet());
+            HlsDownloader hlsDownloader = new HlsDownloader(http);
+
+            Path outDir = Paths.get(task.getOutputDir());
+            Files.createDirectories(outDir);
+            String safeName = FilenameSanitizer.sanitize(
+                    task.getPreferredFilename() != null ? task.getPreferredFilename() : task.getTitle(),
+                    "hls_stream.ts");
+            Path targetPath = outDir.resolve(safeName);
+
+            final long startMs = System.currentTimeMillis();
+            Path completed = hlsDownloader.download(
+                    task.getUrl(),
+                    targetPath,
+                    task.getCustomHeaders(),
+                    config.getThreads(),
+                    control,
+                    new ProgressListener() {
+                        @Override
+                        public void onStart(String label, long totalBytes) {
+                            task.setStageLabel("正在下载 " + label + " ...");
+                            fireTaskUpdated(task);
+                        }
+
+                        @Override
+                        public void onProgress(String label, long downloadedBytes, long totalBytes) {
+                            double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startMs) / 1000.0);
+                            task.setDownloadedBytes(downloadedBytes);
+                            task.setTotalBytes(totalBytes);
+                            task.setSpeedBytesPerSec(downloadedBytes / elapsedSec);
+                            task.setStageLabel("下载中 · " + label);
+                            fireTaskUpdated(task);
+                        }
+
+                        @Override
+                        public void onComplete(String label, long totalBytes) {
+                            task.setDownloadedBytes(totalBytes);
+                            task.setTotalBytes(totalBytes);
+                        }
+                    }
+            );
+
+            if (maybeAutoUploadCompletedPayload(task, completed.toFile(), control)) {
+                return;
+            }
+
+            long finalSize = Files.size(completed);
+            task.setTargetFilePath(completed.toAbsolutePath().toString());
+            task.setDownloadedBytes(finalSize);
+            task.setTotalBytes(finalSize);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(0);
+            task.setErrorMessage(null);
+            task.setStatus(DownloadTask.Status.COMPLETED);
+            task.setStageLabel("HLS 下载完成 (" + FormatUtils.formatBytes(finalSize) + ")");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("HLS 下载完成: " + completed.toAbsolutePath());
+        } catch (DownloadPausedException e) {
+            markPaused(task);
+        } catch (DownloadCancelledException e) {
+            fireLog("HLS 任务已取消: " + task.getTitle());
+        } catch (Exception e) {
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            if (control.isCancelled()) {
+                return;
+            }
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            task.setErrorMessage(msg);
+            task.setStageLabel("HLS 下载失败（可重试续传）");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("HLS 任务失败 [" + task.getTitle() + "]: " + msg);
+        } finally {
+            runningFutures.remove(task.getId());
+        }
+    }
+
+    private void executeExternalYtDlpTask(final DownloadTask task) {
+        final DownloadControl control = task.getControl();
+        try {
+            if (control.isCancelled()) {
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            Path ytDlpExe = ExternalToolsManager.resolveYtDlpExecutable();
+            if (ytDlpExe == null) {
+                throw new IOException("未检测到 yt-dlp，请前往「偏好设置 → 媒体附加项与扩展引擎」一键安装");
+            }
+            runYtDlpForTask(task, ytDlpExe, control);
+        } catch (Exception e) {
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setErrorMessage(e.getMessage());
+            task.setStageLabel("失败");
+            persistTasks();
+            fireTaskUpdated(task);
+        } finally {
+            runningFutures.remove(task.getId());
+        }
+    }
+
+    private boolean runYtDlpForTask(DownloadTask task, Path ytDlpExe, DownloadControl control) {
+        try {
+            task.setStatus(DownloadTask.Status.DOWNLOADING);
+            task.setStageLabel("正在通过 yt-dlp 引擎下载...");
+            fireTaskUpdated(task);
+
+            YtDlpFallbackRunner.Options opts = new YtDlpFallbackRunner.Options();
+            opts.ytDlpExe = ytDlpExe;
+            opts.ffmpegExe = ExternalToolsManager.resolveFfmpegExecutable(config.getFfmpegPath());
+            opts.url = task.getUrl();
+            opts.quality = task.getQuality();
+            opts.outputDir = Paths.get(task.getOutputDir());
+            com.ytdl.net.ProxyConfig pc = config.resolveProxyConfig();
+            if (pc != null && !pc.isDirect()) {
+                opts.proxyUrl = pc.toProxyUrl();
+            }
+            opts.cookiesPath = config.getCookiesPath();
+            opts.downloadSubtitles = config.isDownloadSubtitles();
+            opts.downloadThumbnail = config.isDownloadThumbnail();
+            opts.overwrite = config.isOverwrite();
+
+            final long startMs = System.currentTimeMillis();
+            Path finalFile = YtDlpFallbackRunner.execute(opts, control, new ProgressListener() {
+                @Override
+                public void onStart(String label, long totalBytes) {
+                    task.setStageLabel("yt-dlp 正在解析并下载...");
+                    fireTaskUpdated(task);
+                }
+
+                @Override
+                public void onProgress(String label, long downloadedBytes, long totalBytes) {
+                    double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startMs) / 1000.0);
+                    task.setDownloadedBytes(downloadedBytes);
+                    task.setTotalBytes(totalBytes);
+                    task.setSpeedBytesPerSec(downloadedBytes / elapsedSec);
+                    task.setStageLabel("yt-dlp 下载中...");
+                    fireTaskUpdated(task);
+                }
+
+                @Override
+                public void onComplete(String label, long totalBytes) {
+                    if (totalBytes > 0) {
+                        task.setDownloadedBytes(totalBytes);
+                        task.setTotalBytes(totalBytes);
+                    }
+                }
+            });
+
+            if (finalFile != null && Files.isRegularFile(finalFile)) {
+                task.setTitle(finalFile.getFileName().toString());
+                if (maybeAutoUploadCompletedPayload(task, finalFile.toFile(), control)) {
+                    return true;
+                }
+                long sz = Files.size(finalFile);
+                task.setTargetFilePath(finalFile.toAbsolutePath().toString());
+                task.setDownloadedBytes(sz);
+                task.setTotalBytes(sz);
+            }
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(0);
+            task.setErrorMessage(null);
+            task.setStatus(DownloadTask.Status.COMPLETED);
+            task.setStageLabel("下载完成 (yt-dlp)");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("yt-dlp 下载完成: " + (finalFile != null ? finalFile.toAbsolutePath() : task.getTitle()));
+            return true;
+        } catch (DownloadPausedException e) {
+            markPaused(task);
+            return true;
+        } catch (DownloadCancelledException e) {
+            fireLog("任务已取消: " + task.getTitle());
+            return true;
+        } catch (Exception ex) {
+            fireLog("yt-dlp 引擎执行失败: " + ex.getMessage());
+            return false;
         }
     }
 

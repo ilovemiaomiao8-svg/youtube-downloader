@@ -272,4 +272,21 @@ public final class ProxyConfig {
         String creds = username + ":" + (password != null ? password : "");
         return "Basic " + Base64.getEncoder().encodeToString(creds.getBytes(Charset.forName("UTF-8")));
     }
+
+    /**
+     * Formats this proxy as a CLI-compatible URL (e.g. {@code http://127.0.0.1:7890} or
+     * {@code socks5://127.0.0.1:7897}) for external tools such as {@code yt-dlp}, or {@code null} for direct.
+     */
+    public String toProxyUrl() {
+        if (isDirect() || !(proxy.address() instanceof InetSocketAddress)) {
+            return null;
+        }
+        InetSocketAddress addr = (InetSocketAddress) proxy.address();
+        String scheme = proxy.type() == Proxy.Type.SOCKS ? "socks5" : "http";
+        String auth = "";
+        if (username != null && !username.isEmpty()) {
+            auth = username + ":" + (password != null ? password : "") + "@";
+        }
+        return scheme + "://" + auth + addr.getHostString() + ":" + addr.getPort();
+    }
 }

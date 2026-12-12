@@ -127,6 +127,7 @@ public final class ClipboardWatcher {
             case YOUTUBE:
             case BILIBILI:
             case BITTORRENT:
+            case HLS_STREAM:
                 return result;
             case DIRECT_HTTP:
                 return looksLikeDownloadableDirectUrl(result.getNormalizedInput()) ? result : null;

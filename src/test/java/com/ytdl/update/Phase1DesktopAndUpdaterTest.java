@@ -84,7 +84,7 @@ public class Phase1DesktopAndUpdaterTest {
                         "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567").getType());
         assertEquals(InputClassifier.InputType.DIRECT_HTTP,
                 ClipboardWatcher.detectDownloadableCandidate("https://example.com/releases/app-1.2.0.zip").getType());
-        assertEquals(InputClassifier.InputType.DIRECT_HTTP,
+        assertEquals(InputClassifier.InputType.HLS_STREAM,
                 ClipboardWatcher.detectDownloadableCandidate("https://cdn.example.com/live/master.m3u8?token=abc").getType());
         assertEquals(InputClassifier.InputType.DIRECT_HTTP,
                 ClipboardWatcher.detectDownloadableCandidate(

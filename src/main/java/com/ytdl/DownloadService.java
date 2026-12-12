@@ -17,6 +17,7 @@ import com.ytdl.mux.PureJavaMp4Muxer;
 import com.ytdl.net.CookieLoader;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.ProxyConfig;
+import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.util.FilenameSanitizer;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.FormatSelector;
@@ -74,7 +75,10 @@ public final class DownloadService {
         this.innerTubeClient = new InnerTubeClient(http, youtubeCookieHeader, verbose);
         this.bilibiliClient = new BilibiliClient(http, bilibiliCookieHeader, verbose);
         this.downloader = new ChunkedDownloader(http, threads);
-        this.ffmpegExecutable = FfmpegMuxer.detectFfmpeg(ffmpegPath);
+        java.nio.file.Path resolvedFfmpeg = ExternalToolsManager.resolveFfmpegExecutable(ffmpegPath);
+        this.ffmpegExecutable = resolvedFfmpeg != null
+                ? resolvedFfmpeg.toString()
+                : FfmpegMuxer.detectFfmpeg(ffmpegPath);
         this.verbose = verbose;
         this.out = out != null ? out : System.out;
     }

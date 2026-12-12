@@ -20,6 +20,8 @@ public final class DownloadTask {
         YOUTUBE,
         BILIBILI,
         BITTORRENT,
+        HLS,
+        EXTERNAL_YTDLP,
         DIRECT,
         NAS_PULL,
         NAS_UPLOAD
@@ -171,6 +173,12 @@ public final class DownloadTask {
         }
         if ("BT".equalsIgnoreCase(platform) || "BitTorrent".equalsIgnoreCase(platform)) {
             return SourceType.BITTORRENT;
+        }
+        if ("HLS".equalsIgnoreCase(platform) || "M3U8".equalsIgnoreCase(platform)) {
+            return SourceType.HLS;
+        }
+        if ("yt-dlp".equalsIgnoreCase(platform) || "Media".equalsIgnoreCase(platform)) {
+            return SourceType.EXTERNAL_YTDLP;
         }
         if ("HTTP".equalsIgnoreCase(platform) || "Direct".equalsIgnoreCase(platform) || "FILE".equalsIgnoreCase(platform)) {
             return SourceType.DIRECT;
@@ -331,6 +339,14 @@ public final class DownloadTask {
 
     public boolean isDirectTask() {
         return getSourceType() == SourceType.DIRECT;
+    }
+
+    public boolean isHlsTask() {
+        return getSourceType() == SourceType.HLS;
+    }
+
+    public boolean isExternalYtDlpTask() {
+        return getSourceType() == SourceType.EXTERNAL_YTDLP;
     }
 
     public String getBtSelectedFiles() {

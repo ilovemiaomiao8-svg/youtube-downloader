@@ -6,9 +6,11 @@ import com.ytdl.bt.TorrentMetadata;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
 import com.ytdl.download.ChecksumVerifier;
+import com.ytdl.media.PlaylistInfo;
 import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.InputClassifier;
+import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.update.PortableSelfUpdater;
 import com.ytdl.update.UpdateChecker;
 import com.ytdl.update.UpdateInfo;
@@ -1234,7 +1236,32 @@ public final class MainWindow {
                         appendLog(I18n.t("log.parse_bt_ok", meta.getName(), meta.getNonPadFileCount(),
                                 FormatUtils.formatBytes(meta.getTotalSize())));
                     });
+                } else if (inputType == InputClassifier.InputType.HLS_STREAM) {
+                    Platform.runLater(() -> {
+                        parseBtn.setDisable(false);
+                        parseBtn.setText(I18n.t("composer.parse"));
+                        quickDownloadBtn.setDisable(false);
+                        DownloadTask hlsTask = taskManager.enqueueHls(normalizedUrl, null, null, config.getOutputDir());
+                        applyComposerNasUploadFlag(hlsTask, null);
+                        clearComposerPreviewState();
+                        appendLog(I18n.t("log.hls.enqueued", normalizedUrl));
+                    });
                 } else if (inputType == InputClassifier.InputType.DIRECT_HTTP) {
+                    if (config.isAutoYtDlpFallback()
+                            && InputClassifier.isExternalMediaSiteUrl(normalizedUrl)
+                            && ExternalToolsManager.resolveYtDlpExecutable() != null) {
+                        Platform.runLater(() -> {
+                            parseBtn.setDisable(false);
+                            parseBtn.setText(I18n.t("composer.parse"));
+                            quickDownloadBtn.setDisable(false);
+                            DownloadTask extTask = taskManager.enqueueExternalMedia(
+                                    normalizedUrl, getSelectedQualityValue(), config.getOutputDir());
+                            applyComposerNasUploadFlag(extTask, null);
+                            clearComposerPreviewState();
+                            appendLog(I18n.t("log.ytdlp.enqueued", normalizedUrl));
+                        });
+                        return;
+                    }
                     DirectFileMetadata meta = taskManager.probeDirect(normalizedUrl, null);
                     Platform.runLater(() -> {
                         currentParsedInfo = null;
@@ -1256,6 +1283,27 @@ public final class MainWindow {
                                         : I18n.t("preview.direct.range_no")));
                     });
                 } else {
+                    // Check for multi-part Bilibili collection/bangumi or YouTube playlist first
+                    PlaylistInfo playlist = taskManager.fetchPlaylistIfMulti(normalizedUrl, inputType);
+                    if (playlist != null && playlist.isMultiItem()) {
+                        Platform.runLater(() -> {
+                            parseBtn.setDisable(false);
+                            parseBtn.setText(I18n.t("composer.parse"));
+                            quickDownloadBtn.setDisable(false);
+                            List<PlaylistInfo.Entry> picked = PlaylistPickerDialog.chooseEntries(stage, playlist);
+                            if (!picked.isEmpty()) {
+                                String q = getSelectedQualityValue();
+                                for (PlaylistInfo.Entry entry : picked) {
+                                    DownloadTask pt = taskManager.enqueue(
+                                            entry.getUrl(), null, q, null, config.getOutputDir());
+                                    applyComposerNasUploadFlag(pt, null);
+                                }
+                                clearComposerPreviewState();
+                                appendLog(I18n.t("log.playlist.enqueued", playlist.getTitle(), picked.size()));
+                            }
+                        });
+                        return;
+                    }
                     DownloadService svc = taskManager.createService();
                     VideoInfo info = svc.fetchInfoWithoutPrompt(normalizedUrl);
                     Platform.runLater(() -> {
@@ -1500,12 +1548,21 @@ public final class MainWindow {
             TorrentMetadata matchedMeta = normalizedUrl.equals(currentParsedUrl) ? currentParsedTorrent : null;
             String filesSpec = (matchedMeta != null) ? customBtFilesSpec : null;
             createdTask = taskManager.enqueueBt(normalizedUrl, matchedMeta, filesSpec, config.getOutputDir());
+        } else if (classified.getType() == InputClassifier.InputType.HLS_STREAM) {
+            createdTask = taskManager.enqueueHls(normalizedUrl, null, null, config.getOutputDir());
         } else if (classified.getType() == InputClassifier.InputType.DIRECT_HTTP) {
-            if (normalizedUrl.equals(currentParsedUrl) && currentParsedDirect != null) {
-                enqueueParsedDirect();
-                return;
+            if (config.isAutoYtDlpFallback()
+                    && InputClassifier.isExternalMediaSiteUrl(normalizedUrl)
+                    && ExternalToolsManager.resolveYtDlpExecutable() != null) {
+                createdTask = taskManager.enqueueExternalMedia(
+                        normalizedUrl, getSelectedQualityValue(), config.getOutputDir());
+            } else {
+                if (normalizedUrl.equals(currentParsedUrl) && currentParsedDirect != null) {
+                    enqueueParsedDirect();
+                    return;
+                }
+                createdTask = taskManager.enqueueDirect(normalizedUrl, null, null, null, null, config.getOutputDir());
             }
-            createdTask = taskManager.enqueueDirect(normalizedUrl, null, null, null, null, config.getOutputDir());
         } else {
             VideoInfo matchedInfo = normalizedUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
             String formatSpec = (matchedInfo != null) ? customFormatSpec : null;
