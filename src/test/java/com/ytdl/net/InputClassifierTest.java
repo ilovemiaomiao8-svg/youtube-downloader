@@ -7,8 +7,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class InputClassifierTest {
@@ -104,5 +106,40 @@ public class InputClassifierTest {
         assertEquals(InputType.UNKNOWN, InputClassifier.classify("file:///C:/Windows/win.ini").getType());
         assertEquals(InputType.UNKNOWN, InputClassifier.classify("foo.zip").getType());
         assertEquals(InputType.UNKNOWN, InputClassifier.classify("nonexistent_batch.txt").getType());
+    }
+
+    @Test
+    public void classifiesBatchTextSkipsCommentsAndDeduplicates() {
+        String raw = "\uFEFF# Batch download list\n"
+                + "\n"
+                + "https://example.com/a.zip\n"
+                + "  https://example.com/a.zip  \n"
+                + "https://www.youtube.com/watch?v=dQw4w9WgXcQ\n"
+                + "https://www.bilibili.com/video/BV1xx411c7mD\n"
+                + "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\n"
+                + "# another comment\n"
+                + "not-a-valid-entry\n";
+
+        assertTrue(InputClassifier.isMultiLineBatch(raw));
+        assertFalse(InputClassifier.isMultiLineBatch("https://example.com/only-one.zip\n# comment\n"));
+        assertFalse(InputClassifier.isMultiLineBatch("https://example.com/single-line.zip"));
+
+        List<Result> items = InputClassifier.classifyBatchText(raw, false);
+        assertEquals(5, items.size());
+        assertEquals(InputType.DIRECT_HTTP, items.get(0).getType());
+        assertEquals("https://example.com/a.zip", items.get(0).getNormalizedInput());
+        assertEquals(InputType.YOUTUBE, items.get(1).getType());
+        assertEquals(InputType.BILIBILI, items.get(2).getType());
+        assertEquals(InputType.BITTORRENT, items.get(3).getType());
+        assertEquals(InputType.UNKNOWN, items.get(4).getType());
+
+        // forceDirect mode classifies HTTP URLs as DIRECT_HTTP
+        List<Result> forced = InputClassifier.classifyBatchText(raw, true);
+        assertEquals(5, forced.size());
+        assertEquals(InputType.DIRECT_HTTP, forced.get(0).getType());
+        assertEquals(InputType.DIRECT_HTTP, forced.get(1).getType());
+        assertEquals(InputType.DIRECT_HTTP, forced.get(2).getType());
+        assertEquals(InputType.UNKNOWN, forced.get(3).getType()); // magnet rejected in forceDirect
+        assertEquals(InputType.UNKNOWN, forced.get(4).getType());
     }
 }

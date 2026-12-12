@@ -3,6 +3,7 @@ package com.ytdl.gui;
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
 import com.ytdl.bt.BtConfig;
+import com.ytdl.download.TokenBucketRateLimiter;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -48,6 +49,10 @@ public final class SettingsPanel extends JPanel {
     private final JCheckBox overwriteCheck;
     private final JLabel biliStatusLabel;
     private final JLabel savedToastLabel;
+
+    // Direct HTTP download controls
+    private final Theme.PlaceholderTextField directRateLimitField;
+    private final JCheckBox blockPrivateNetCheck;
 
     // BitTorrent & Disk Protection controls
     private final JSpinner btPortSpinner;
@@ -199,6 +204,25 @@ public final class SettingsPanel extends JPanel {
         content.add(netCard);
         content.add(Box.createVerticalStrut(14));
 
+        // --- Card 2.2: Direct HTTP/HTTPS File Download ---
+        Theme.RoundedCardPanel directCard = createSectionCard("普通直链下载 (HTTP / HTTPS)");
+        JPanel directForm = createGridPanel();
+        gbc = createGbc();
+        r = 0;
+
+        directRateLimitField = Theme.createDarkTextField("0 或留空表示不限速，例如 5M、512K、2MB/s");
+        directRateLimitField.setText(formatRateLimitForField(config.getDirectMaxDownBytesPerSec()));
+        addRow(directForm, gbc, r++, "直链全局限速", directRateLimitField);
+
+        blockPrivateNetCheck = createDarkCheck(
+                "禁止直链访问局域网与本机地址（127.0.0.1 / 10.x / 192.168.x 等，SSRF 严格模式）",
+                config.isBlockPrivateNet());
+        addRow(directForm, gbc, r++, "SSRF 安全防护", blockPrivateNetCheck);
+
+        directCard.add(directForm, BorderLayout.CENTER);
+        content.add(directCard);
+        content.add(Box.createVerticalStrut(14));
+
         // --- Card 2.5: BitTorrent, Upload Limits & Disk Protection ---
         BtConfig btCfg = config.getBt();
         Theme.RoundedCardPanel btCard = createSectionCard("BitTorrent 限速、磁盘保护与做种策略");
@@ -333,6 +357,20 @@ public final class SettingsPanel extends JPanel {
         outputDirField.setText(config.getOutputDir());
         threadsSpinner.setValue(config.getThreads());
         concurrentSpinner.setValue(config.getMaxConcurrentTasks());
+        overwriteCheck.setSelected(config.isOverwrite());
+        if (config.getProxyMode() == GuiConfig.ProxyMode.MANUAL) {
+            proxyModeCombo.setSelectedIndex(1);
+        } else if (config.getProxyMode() == GuiConfig.ProxyMode.DIRECT) {
+            proxyModeCombo.setSelectedIndex(2);
+        } else {
+            proxyModeCombo.setSelectedIndex(0);
+        }
+        proxyUrlField.setText(config.getManualProxyUrl());
+        proxyUrlField.setEnabled(proxyModeCombo.getSelectedIndex() == 1);
+        cookiesField.setText(config.getCookiesPath());
+        ffmpegField.setText(config.getFfmpegPath());
+        directRateLimitField.setText(formatRateLimitForField(config.getDirectMaxDownBytesPerSec()));
+        blockPrivateNetCheck.setSelected(config.isBlockPrivateNet());
         BtConfig bt = config.getBt();
         btPortSpinner.setValue(bt.getListenPort());
         btDhtCheck.setSelected(bt.isEnableDht());
@@ -396,6 +434,21 @@ public final class SettingsPanel extends JPanel {
             return;
         }
 
+        long directMaxRate;
+        String rawDirectRate = directRateLimitField.getText().trim();
+        if (rawDirectRate.isEmpty()) {
+            directMaxRate = 0L;
+        } else {
+            try {
+                directMaxRate = TokenBucketRateLimiter.parseRateLimit(rawDirectRate);
+            } catch (IllegalArgumentException ex) {
+                JOptionPane.showMessageDialog(this,
+                        "直链全局限速格式无效（示例：0、512K、5M、2MB/s）：\n" + ex.getMessage(),
+                        "配置错误", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+        }
+
         config.setOutputDir(outDir);
         config.setThreads(((Number) threadsSpinner.getValue()).intValue());
         config.setMaxConcurrentTasks(((Number) concurrentSpinner.getValue()).intValue());
@@ -404,6 +457,8 @@ public final class SettingsPanel extends JPanel {
         config.setCookiesPath(cookiesField.getText().trim());
         config.setFfmpegPath(ffmpegField.getText().trim());
         config.setOverwrite(overwriteCheck.isSelected());
+        config.setDirectMaxDownBytesPerSec(directMaxRate);
+        config.setBlockPrivateNet(blockPrivateNetCheck.isSelected());
 
         BtConfig bt = config.getBt();
         bt.setListenPort(((Number) btPortSpinner.getValue()).intValue());
@@ -538,6 +593,19 @@ public final class SettingsPanel extends JPanel {
         if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
             target.setText(fc.getSelectedFile().getAbsolutePath());
         }
+    }
+
+    private static String formatRateLimitForField(long bytesPerSec) {
+        if (bytesPerSec <= 0L) {
+            return "0";
+        }
+        if (bytesPerSec % (1024L * 1024L) == 0L) {
+            return (bytesPerSec / (1024L * 1024L)) + "M";
+        }
+        if (bytesPerSec % 1024L == 0L) {
+            return (bytesPerSec / 1024L) + "K";
+        }
+        return String.valueOf(bytesPerSec);
     }
 
     private void chooseFile(Theme.PlaceholderTextField target, String title) {

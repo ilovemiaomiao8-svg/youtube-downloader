@@ -56,6 +56,7 @@ public final class DownloadTaskManager {
 
     private static final long CACHED_INFO_MAX_AGE_MS = 25L * 60L * 1000L; // 25 minutes
     private static final int MAX_DIRECT_TASKS_PER_HOST = 8;
+    public static final long SNAIL_MODE_RATE_BYTES_PER_SEC = 512L * 1024L; // 512 KB/s
 
     public interface TaskListener {
         void onTaskListChanged();
@@ -76,6 +77,7 @@ public final class DownloadTaskManager {
 
     private volatile ExecutorService workerPool;
     private volatile int currentPoolSize;
+    private volatile boolean snailModeEnabled;
 
     public DownloadTaskManager(GuiConfig config, TaskStore taskStore) {
         this.config = config;
@@ -114,7 +116,7 @@ public final class DownloadTaskManager {
     public synchronized void applyConfigChanges() {
         config.save();
         btEngine.applyConfig(config.getBt());
-        globalDirectRateLimiter.setRateBytesPerSec(config.getDirectMaxDownBytesPerSec());
+        globalDirectRateLimiter.setRateBytesPerSec(computeEffectiveDirectRateLimit());
         int desired = config.getMaxConcurrentTasks();
         if (desired != currentPoolSize) {
             ExecutorService oldPool = workerPool;
@@ -124,10 +126,74 @@ public final class DownloadTaskManager {
         }
     }
 
-    public void setGlobalDirectRateLimitBytesPerSec(long bytesPerSec) {
+    public synchronized void setGlobalDirectRateLimitBytesPerSec(long bytesPerSec) {
         long clamped = Math.max(0L, bytesPerSec);
         config.setDirectMaxDownBytesPerSec(clamped);
-        globalDirectRateLimiter.setRateBytesPerSec(clamped);
+        globalDirectRateLimiter.setRateBytesPerSec(computeEffectiveDirectRateLimit());
+    }
+
+    public boolean isSnailModeEnabled() {
+        return snailModeEnabled;
+    }
+
+    /**
+     * Toggles runtime "Snail Mode" (capping global direct HTTP speed to 512 KB/s without
+     * overwriting the user's saved speed limit in {@link GuiConfig}).
+     */
+    public synchronized void setSnailModeEnabled(boolean enabled) {
+        this.snailModeEnabled = enabled;
+        long effective = computeEffectiveDirectRateLimit();
+        globalDirectRateLimiter.setRateBytesPerSec(effective);
+        if (enabled) {
+            fireLog("已开启蜗牛模式：直链全局限速 " + FormatUtils.formatSpeed(effective));
+        } else {
+            fireLog("已关闭蜗牛模式：" + (effective > 0L
+                    ? ("恢复直链全局限速 " + FormatUtils.formatSpeed(effective))
+                    : "直链不限速"));
+        }
+    }
+
+    public long getEffectiveDirectRateLimitBytesPerSec() {
+        return globalDirectRateLimiter.getRateBytesPerSec();
+    }
+
+    private long computeEffectiveDirectRateLimit() {
+        long configured = Math.max(0L, config.getDirectMaxDownBytesPerSec());
+        if (!snailModeEnabled) {
+            return configured;
+        }
+        return configured > 0L ? Math.min(configured, SNAIL_MODE_RATE_BYTES_PER_SEC) : SNAIL_MODE_RATE_BYTES_PER_SEC;
+    }
+
+    /**
+     * Enqueues a classified batch of tasks (Direct HTTP, BitTorrent, YouTube, Bilibili),
+     * skipping {@link InputClassifier.InputType#UNKNOWN} and nested {@code BATCH_LIST} entries.
+     *
+     * @return number of tasks actually enqueued
+     */
+    public int enqueueBatch(List<InputClassifier.Result> items, String quality, String outputDir) {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        int enqueued = 0;
+        for (InputClassifier.Result item : items) {
+            if (item == null) {
+                continue;
+            }
+            InputClassifier.InputType type = item.getType();
+            String normalized = item.getNormalizedInput();
+            if (type == InputClassifier.InputType.DIRECT_HTTP) {
+                enqueueDirect(normalized, null, null, null, null, outputDir);
+                enqueued++;
+            } else if (type == InputClassifier.InputType.BITTORRENT) {
+                enqueueBt(normalized, null, null, outputDir);
+                enqueued++;
+            } else if (type == InputClassifier.InputType.YOUTUBE || type == InputClassifier.InputType.BILIBILI) {
+                enqueue(normalized, null, quality, null, outputDir);
+                enqueued++;
+            }
+        }
+        return enqueued;
     }
 
     public TorrentMetadata fetchBtMetadata(String rawInput) throws IOException {

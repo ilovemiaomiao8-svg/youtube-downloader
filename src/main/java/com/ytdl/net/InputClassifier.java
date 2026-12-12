@@ -7,7 +7,13 @@ import com.ytdl.youtube.UrlParser;
 import java.io.File;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -171,6 +177,66 @@ public final class InputClassifier {
         }
 
         return new Result(InputType.UNKNOWN, cleaned, "unrecognized input");
+    }
+
+    /**
+     * Classifies a batch of raw lines (e.g. from a {@code .txt} file or clipboard paste),
+     * ignoring blank lines and {@code #}-prefixed comments, and deduplicating normalized inputs
+     * while preserving order.
+     */
+    public static List<Result> classifyBatchLines(Collection<String> rawLines, boolean forceDirect) {
+        List<Result> results = new ArrayList<Result>();
+        if (rawLines == null || rawLines.isEmpty()) {
+            return results;
+        }
+        Set<String> seen = new LinkedHashSet<String>();
+        for (String line : rawLines) {
+            if (line == null) {
+                continue;
+            }
+            String trimmed = line.replaceAll("[\\uFEFF\\u200B-\\u200F\\u2060]", "").trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            Result r = classify(trimmed, forceDirect);
+            String dedupeKey = r.getType().name() + ":" + r.getNormalizedInput();
+            if (seen.add(dedupeKey)) {
+                results.add(r);
+            }
+        }
+        return results;
+    }
+
+    /**
+     * Splits multi-line text on line breaks and classifies each non-empty, non-comment line.
+     */
+    public static List<Result> classifyBatchText(String multilineText, boolean forceDirect) {
+        if (multilineText == null || multilineText.isEmpty()) {
+            return new ArrayList<Result>();
+        }
+        String[] lines = multilineText.split("\\r?\\n");
+        return classifyBatchLines(Arrays.asList(lines), forceDirect);
+    }
+
+    /**
+     * Returns {@code true} if the raw text contains line breaks and at least 2 non-empty,
+     * non-comment entries suitable for batch import.
+     */
+    public static boolean isMultiLineBatch(String rawText) {
+        if (rawText == null || (rawText.indexOf('\n') < 0 && rawText.indexOf('\r') < 0)) {
+            return false;
+        }
+        int count = 0;
+        for (String line : rawText.split("\\r?\\n")) {
+            String trimmed = line.replaceAll("[\\uFEFF\\u200B-\\u200F\\u2060]", "").trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                count++;
+                if (count >= 2) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

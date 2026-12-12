@@ -5,6 +5,7 @@ import com.ytdl.Main;
 import com.ytdl.download.ChecksumVerifier;
 import com.ytdl.download.ResumeCheckpoint;
 import com.ytdl.net.DirectFileMetadata;
+import com.ytdl.net.InputClassifier;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -248,6 +249,80 @@ public class DirectGuiIntegrationTest {
         assertTrue(batchResult.isFile());
         assertEquals(payloadSha256,
                 ChecksumVerifier.computeFileHash(batchResult.toPath(), ChecksumVerifier.Algorithm.SHA256, null));
+    }
+
+    @Test
+    public void testGuiConfigDirectSettingsRoundTripAndSnailMode() throws Exception {
+        File cfgFile = new File(tempFolder.getRoot(), "gui_config_test.json");
+        GuiConfig cfg = new GuiConfig();
+        cfg.setProxyMode(GuiConfig.ProxyMode.DIRECT);
+        cfg.setDirectMaxDownBytesPerSec(2L * 1024L * 1024L);
+        cfg.setBlockPrivateNet(true);
+        cfg.saveToFile(cfgFile);
+
+        GuiConfig loaded = GuiConfig.loadFromFile(cfgFile);
+        assertEquals(2L * 1024L * 1024L, loaded.getDirectMaxDownBytesPerSec());
+        assertTrue(loaded.isBlockPrivateNet());
+
+        File storeFile = new File(tempFolder.getRoot(), "snail_tasks.json");
+        DownloadTaskManager mgr = new DownloadTaskManager(loaded, new TaskStore(storeFile));
+        try {
+            assertFalse(mgr.isSnailModeEnabled());
+            assertEquals(2L * 1024L * 1024L, mgr.getEffectiveDirectRateLimitBytesPerSec());
+
+            // Enable Snail Mode -> capped to 512 KB/s while preserving saved config rate (2 MB/s)
+            mgr.setSnailModeEnabled(true);
+            assertTrue(mgr.isSnailModeEnabled());
+            assertEquals(DownloadTaskManager.SNAIL_MODE_RATE_BYTES_PER_SEC, mgr.getEffectiveDirectRateLimitBytesPerSec());
+            assertEquals(2L * 1024L * 1024L, loaded.getDirectMaxDownBytesPerSec());
+
+            // If user lowers configured limit below 512 KB/s while Snail Mode is active, honor the lower limit
+            mgr.setGlobalDirectRateLimitBytesPerSec(256L * 1024L);
+            assertEquals(256L * 1024L, mgr.getEffectiveDirectRateLimitBytesPerSec());
+
+            // Raise configured limit back to 5 MB/s while Snail Mode active -> still capped to 512 KB/s
+            mgr.setGlobalDirectRateLimitBytesPerSec(5L * 1024L * 1024L);
+            assertEquals(DownloadTaskManager.SNAIL_MODE_RATE_BYTES_PER_SEC, mgr.getEffectiveDirectRateLimitBytesPerSec());
+
+            // Disable Snail Mode -> restores 5 MB/s
+            mgr.setSnailModeEnabled(false);
+            assertFalse(mgr.isSnailModeEnabled());
+            assertEquals(5L * 1024L * 1024L, mgr.getEffectiveDirectRateLimitBytesPerSec());
+        } finally {
+            mgr.shutdown();
+        }
+    }
+
+    @Test
+    public void testTaskManagerBatchEnqueueDownloadsMultipleDirectFiles() throws Exception {
+        File outDir = tempFolder.newFolder("gui-batch-out");
+        File storeFile = new File(tempFolder.getRoot(), "batch_tasks.json");
+
+        GuiConfig cfg = new GuiConfig();
+        cfg.setOutputDir(outDir.getAbsolutePath());
+        cfg.setProxyMode(GuiConfig.ProxyMode.DIRECT);
+        cfg.setThreads(2);
+        cfg.setMaxConcurrentTasks(2);
+
+        String url1 = "http://127.0.0.1:" + port + "/archive.bin?batch=1";
+        String url2 = "http://127.0.0.1:" + port + "/archive.bin?batch=2";
+        String batchText = "# batch import test\n" + url1 + "\n\n" + url2 + "\ninvalid-entry\n" + url1 + "\n";
+        java.util.List<InputClassifier.Result> items = InputClassifier.classifyBatchText(batchText, false);
+
+        DownloadTaskManager mgr = new DownloadTaskManager(cfg, new TaskStore(storeFile));
+        try {
+            int count = mgr.enqueueBatch(items, "best", outDir.getAbsolutePath());
+            assertEquals(2, count);
+            assertEquals(2, mgr.getTasks().size());
+            for (DownloadTask t : mgr.getTasks()) {
+                waitForStatus(t, DownloadTask.Status.COMPLETED, 10_000L);
+                File f = new File(t.getTargetFilePath());
+                assertTrue(f.isFile());
+                assertArrayEquals(payload, Files.readAllBytes(f.toPath()));
+            }
+        } finally {
+            mgr.shutdown();
+        }
     }
 
     private static int invokeMainRun(String[] args) throws Exception {

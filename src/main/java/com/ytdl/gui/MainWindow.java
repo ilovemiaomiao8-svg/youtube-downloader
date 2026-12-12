@@ -43,6 +43,8 @@ import java.awt.event.FocusEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -99,6 +101,7 @@ public final class MainWindow extends JFrame {
     private final JLabel sidebarSpeedValue;
     private final JLabel sidebarActiveHint;
     private final Theme.PillBadge engineBadge;
+    private final Theme.ModernButton snailModeBtn;
     private final Theme.ModernButton biliStatusBtn;
 
     // Workspace CardLayout
@@ -278,6 +281,19 @@ public final class MainWindow extends JFrame {
         statusDock.add(engineRow);
         statusDock.add(Box.createVerticalStrut(8));
 
+        snailModeBtn = Theme.ModernButton.subtlePill("蜗牛模式: 关");
+        snailModeBtn.setHorizontalAlignment(JLabel.LEFT);
+        snailModeBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
+        snailModeBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+        snailModeBtn.setToolTipText("一键切换直链全局低速模式（512 KB/s），不覆盖设置中的默认限速");
+        snailModeBtn.addActionListener(e -> {
+            taskManager.setSnailModeEnabled(!taskManager.isSnailModeEnabled());
+            refreshSnailModeButton();
+            updateSidebarMetrics(taskManager.getTasks());
+        });
+        statusDock.add(snailModeBtn);
+        statusDock.add(Box.createVerticalStrut(6));
+
         biliStatusBtn = Theme.ModernButton.subtlePill("B站扫码登录");
         biliStatusBtn.setHorizontalAlignment(JLabel.LEFT);
         biliStatusBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -350,7 +366,7 @@ public final class MainWindow extends JFrame {
         composerCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 114));
 
         // Composer input line (borderless inside card)
-        urlField = new Theme.PlaceholderTextField("粘贴 YouTube / Bilibili 链接、任意 HTTP/HTTPS 文件直链、磁力链接或拖入 .torrent 文件，按 Enter 解析...");
+        urlField = new Theme.PlaceholderTextField("粘贴单个/多行链接（YouTube / B站 / HTTP直链 / 磁力），或拖入 .torrent / .txt 批量文件...");
         urlField.setFont(Theme.FONT_BODY);
         urlField.setForeground(Theme.TEXT_PRIMARY);
         urlField.setBackground(Theme.BG_CARD);
@@ -757,6 +773,24 @@ public final class MainWindow extends JFrame {
             biliStatusBtn.setText("B站扫码登录");
             biliStatusBtn.setForeground(Theme.TEXT_SECONDARY);
         }
+        refreshSnailModeButton();
+    }
+
+    private void refreshSnailModeButton() {
+        if (taskManager.isSnailModeEnabled()) {
+            long effective = taskManager.getEffectiveDirectRateLimitBytesPerSec();
+            snailModeBtn.setIcon(Icons.dot(8, Theme.ACCENT_AMBER));
+            snailModeBtn.setText("蜗牛模式: " + FormatUtils.formatSpeed(effective));
+            snailModeBtn.setPalette(Theme.PILL_AMBER_BG, new Color(0x3D, 0x2D, 0x14),
+                    Theme.PILL_AMBER_FG, Theme.ACCENT_AMBER);
+        } else {
+            long configured = config.getDirectMaxDownBytesPerSec();
+            snailModeBtn.setIcon(Icons.dot(8, Theme.TEXT_MUTED));
+            snailModeBtn.setText(configured > 0L
+                    ? ("蜗牛模式: 关 (" + FormatUtils.formatSpeed(configured) + ")")
+                    : "蜗牛模式: 关 (直链不限速)");
+            snailModeBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+        }
     }
 
     private void refreshOutputDirChip() {
@@ -770,8 +804,13 @@ public final class MainWindow extends JFrame {
         try {
             Object data = Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
             if (data instanceof String) {
-                urlField.setText(((String) data).trim());
-                urlField.requestFocusInWindow();
+                String raw = (String) data;
+                if (InputClassifier.isMultiLineBatch(raw)) {
+                    handleBatchText(raw, "剪贴板");
+                } else {
+                    urlField.setText(raw.trim());
+                    urlField.requestFocusInWindow();
+                }
             }
         } catch (Exception ignored) {
         }
@@ -816,8 +855,7 @@ public final class MainWindow extends JFrame {
             return;
         }
         if (classified.getType() == InputClassifier.InputType.BATCH_LIST) {
-            JOptionPane.showMessageDialog(this, "检测到本地批量任务文本文件，请在命令行运行：\nytdl \"" + classified.getNormalizedInput() + "\"",
-                    "批量任务提示", JOptionPane.INFORMATION_MESSAGE);
+            importBatchFile(new File(classified.getNormalizedInput()));
             return;
         }
 
@@ -1022,20 +1060,54 @@ public final class MainWindow extends JFrame {
                     if (support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
                         List<File> files = (List<File>) support.getTransferable()
                                 .getTransferData(DataFlavor.javaFileListFlavor);
-                        if (files != null) {
+                        if (files != null && !files.isEmpty()) {
+                            List<File> txtFiles = new ArrayList<File>();
+                            List<File> torrentFiles = new ArrayList<File>();
                             for (File f : files) {
-                                if (f != null && f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".torrent")) {
-                                    switchPage(NavPage.ALL_TASKS);
-                                    urlField.setText(f.getAbsolutePath());
-                                    parseCurrentUrl();
-                                    return true;
+                                if (f != null && f.isFile()) {
+                                    String lowerName = f.getName().toLowerCase(Locale.ROOT);
+                                    if (lowerName.endsWith(".txt")) {
+                                        txtFiles.add(f);
+                                    } else if (lowerName.endsWith(".torrent")) {
+                                        torrentFiles.add(f);
+                                    }
                                 }
+                            }
+                            if (!txtFiles.isEmpty()) {
+                                List<String> allLines = new ArrayList<String>();
+                                for (File txt : txtFiles) {
+                                    allLines.addAll(Files.readAllLines(txt.toPath(), StandardCharsets.UTF_8));
+                                }
+                                String label = txtFiles.size() == 1
+                                        ? txtFiles.get(0).getName()
+                                        : (txtFiles.size() + " 个 .txt 文件");
+                                handleBatchLines(allLines, label);
+                                return true;
+                            }
+                            if (torrentFiles.size() == 1) {
+                                switchPage(NavPage.ALL_TASKS);
+                                urlField.setText(torrentFiles.get(0).getAbsolutePath());
+                                parseCurrentUrl();
+                                return true;
+                            } else if (torrentFiles.size() > 1) {
+                                List<String> paths = new ArrayList<String>();
+                                for (File tf : torrentFiles) {
+                                    paths.add(tf.getAbsolutePath());
+                                }
+                                handleBatchLines(paths, torrentFiles.size() + " 个种子文件");
+                                return true;
                             }
                         }
                     } else if (support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
                         String text = (String) support.getTransferable().getTransferData(DataFlavor.stringFlavor);
                         if (text != null && !text.trim().isEmpty()) {
-                            urlField.setText(text.trim());
+                            if (InputClassifier.isMultiLineBatch(text)) {
+                                handleBatchText(text, support.isDrop() ? "拖放文本" : "剪贴板");
+                            } else if (!support.isDrop() && target == urlField) {
+                                urlField.replaceSelection(text.trim());
+                            } else {
+                                urlField.setText(text.trim());
+                            }
                             return true;
                         }
                     }
@@ -1080,6 +1152,10 @@ public final class MainWindow extends JFrame {
         if (classified.getType() == InputClassifier.InputType.UNKNOWN) {
             JOptionPane.showMessageDialog(this, "无法识别的输入格式（" + classified.getReason() + "）。",
                     "输入无效", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (classified.getType() == InputClassifier.InputType.BATCH_LIST) {
+            importBatchFile(new File(classified.getNormalizedInput()));
             return;
         }
         String normalizedUrl = classified.getNormalizedInput();
@@ -1453,15 +1529,120 @@ public final class MainWindow extends JFrame {
                     : FormatUtils.formatSpeed(downSpeed);
             sidebarSpeedValue.setText(speedText);
             sidebarSpeedValue.setForeground(Theme.ACCENT_CYAN);
-            sidebarActiveHint.setText("正在运行 " + running + " 个任务 · 上传上限 "
-                    + (config.getBt().getMaxUploadRateKBps() > 0 ? config.getBt().getMaxUploadRateKBps() + " KB/s" : "不限"));
+            String limitSuffix = taskManager.isSnailModeEnabled()
+                    ? (" · 蜗牛限速 " + FormatUtils.formatSpeed(taskManager.getEffectiveDirectRateLimitBytesPerSec()))
+                    : (" · 上传上限 " + (config.getBt().getMaxUploadRateKBps() > 0 ? config.getBt().getMaxUploadRateKBps() + " KB/s" : "不限"));
+            sidebarActiveHint.setText("正在运行 " + running + " 个任务" + limitSuffix);
         } else {
             sidebarSpeedValue.setText("空闲 · 0 B/s");
             sidebarSpeedValue.setForeground(Theme.TEXT_SECONDARY);
-            sidebarActiveHint.setText(activeOrPaused > 0
-                    ? (activeOrPaused + " 个已暂停任务可续传")
-                    : "断点续传与护盘限速已就绪");
+            if (taskManager.isSnailModeEnabled()) {
+                sidebarActiveHint.setText("蜗牛模式已开启 · 直链限速 "
+                        + FormatUtils.formatSpeed(taskManager.getEffectiveDirectRateLimitBytesPerSec()));
+            } else {
+                sidebarActiveHint.setText(activeOrPaused > 0
+                        ? (activeOrPaused + " 个已暂停任务可续传")
+                        : "断点续传与护盘限速已就绪");
+            }
         }
+    }
+
+    private void importBatchFile(File txtFile) {
+        if (txtFile == null || !txtFile.isFile()) {
+            JOptionPane.showMessageDialog(this, "批量列表文件不存在。", "导入失败", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            List<String> lines = Files.readAllLines(txtFile.toPath(), StandardCharsets.UTF_8);
+            handleBatchLines(lines, txtFile.getName());
+        } catch (Exception ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            appendLog("读取批量文件失败: " + msg);
+            JOptionPane.showMessageDialog(this, "读取批量文件失败：\n" + msg, "导入失败", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void handleBatchText(String rawText, String sourceLabel) {
+        List<InputClassifier.Result> items = InputClassifier.classifyBatchText(rawText, forceDirectMode);
+        promptAndEnqueueBatch(items, sourceLabel);
+    }
+
+    private void handleBatchLines(List<String> rawLines, String sourceLabel) {
+        List<InputClassifier.Result> items = InputClassifier.classifyBatchLines(rawLines, forceDirectMode);
+        promptAndEnqueueBatch(items, sourceLabel);
+    }
+
+    private void promptAndEnqueueBatch(List<InputClassifier.Result> items, String sourceLabel) {
+        int directCount = 0;
+        int videoCount = 0;
+        int btCount = 0;
+        int ignoredCount = 0;
+        List<String> previewLines = new ArrayList<String>();
+
+        for (InputClassifier.Result item : items) {
+            InputClassifier.InputType t = item.getType();
+            String tag = null;
+            if (t == InputClassifier.InputType.DIRECT_HTTP) {
+                directCount++;
+                tag = "[HTTP]";
+            } else if (t == InputClassifier.InputType.YOUTUBE || t == InputClassifier.InputType.BILIBILI) {
+                videoCount++;
+                tag = t == InputClassifier.InputType.BILIBILI ? "[B站]" : "[YT]";
+            } else if (t == InputClassifier.InputType.BITTORRENT) {
+                btCount++;
+                tag = "[BT]";
+            } else {
+                ignoredCount++;
+            }
+            if (tag != null && previewLines.size() < 10) {
+                String text = item.getNormalizedInput();
+                if (text.length() > 78) {
+                    text = text.substring(0, 75) + "...";
+                }
+                previewLines.add(tag + " " + text);
+            }
+        }
+
+        int validCount = directCount + videoCount + btCount;
+        if (validCount == 0) {
+            JOptionPane.showMessageDialog(this,
+                    "从「" + sourceLabel + "」未识别到可下载的有效链接（已忽略 " + ignoredCount + " 条无效/不支持项）。",
+                    "批量导入", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        StringBuilder msg = new StringBuilder();
+        msg.append("从「").append(sourceLabel).append("」识别到 ").append(validCount).append(" 条可下载任务：\n");
+        msg.append("  · 直链文件: ").append(directCount).append(" 条\n");
+        msg.append("  · 视频链接: ").append(videoCount).append(" 条\n");
+        msg.append("  · BT 种子/磁力: ").append(btCount).append(" 条\n");
+        if (ignoredCount > 0) {
+            msg.append("  · 忽略无效行: ").append(ignoredCount).append(" 条\n");
+        }
+        msg.append("\n任务预览：\n");
+        for (String line : previewLines) {
+            msg.append("  ").append(line).append("\n");
+        }
+        if (validCount > previewLines.size()) {
+            msg.append("  ... 其余 ").append(validCount - previewLines.size()).append(" 条\n");
+        }
+        msg.append("\n确认立即加入下载队列吗？");
+
+        int pick = JOptionPane.showConfirmDialog(
+                this,
+                msg.toString(),
+                "确认批量导入 (" + validCount + " 条)",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.QUESTION_MESSAGE
+        );
+        if (pick != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        int enqueued = taskManager.enqueueBatch(items, getSelectedQualityValue(), config.getOutputDir());
+        clearComposerPreviewState();
+        switchPage(NavPage.ALL_TASKS);
+        appendLog("已从「" + sourceLabel + "」批量加入 " + enqueued + " 个任务");
     }
 
     private void promptAndRefreshDirectUrl(DownloadTask task) {
