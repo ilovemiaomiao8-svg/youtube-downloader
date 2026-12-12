@@ -24,8 +24,11 @@ import com.ytdl.download.DownloadControl;
 import com.ytdl.download.DownloadPausedException;
 import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.gui.DownloadTaskManager;
 import com.ytdl.gui.GuiConfig;
 import com.ytdl.gui.MainWindow;
+import com.ytdl.gui.TaskStore;
+import com.ytdl.mcp.McpServer;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.NasRemoteEntry;
@@ -102,6 +105,20 @@ public final class Main {
         if (options.isShowVersion()) {
             System.out.println("ytdl v" + CliParser.APP_VERSION + " (Java " + System.getProperty("java.version") + ")");
             return 0;
+        }
+
+        if (options.isMcpServer()) {
+            GuiConfig cfg = GuiConfig.load(options);
+            DownloadTaskManager mgr = new DownloadTaskManager(cfg, new TaskStore());
+            try {
+                new McpServer(cfg, mgr).runStdio(System.in, System.out);
+                return 0;
+            } catch (IOException e) {
+                System.err.println("MCP server error: " + e.getMessage());
+                return 1;
+            } finally {
+                mgr.shutdown();
+            }
         }
 
         boolean noUrlProvided = (options.getUrl() == null || options.getUrl().trim().isEmpty())

@@ -11,6 +11,7 @@ import com.ytdl.cli.CliParser;
 import com.ytdl.gui.DownloadTask;
 import com.ytdl.gui.DownloadTaskManager;
 import com.ytdl.gui.GuiConfig;
+import com.ytdl.mcp.McpServer;
 import com.ytdl.net.InputClassifier;
 import com.ytdl.tools.ExternalToolsManager;
 
@@ -42,6 +43,7 @@ public final class LocalRpcServer {
 
     private final GuiConfig config;
     private final DownloadTaskManager taskManager;
+    private final McpServer mcpServer;
     private final int port;
     private final String bearerToken;
 
@@ -51,6 +53,7 @@ public final class LocalRpcServer {
     public LocalRpcServer(GuiConfig config, DownloadTaskManager taskManager, int port, String bearerToken) {
         this.config = config;
         this.taskManager = taskManager;
+        this.mcpServer = new McpServer(config, taskManager);
         this.port = port;
         this.bearerToken = bearerToken != null ? bearerToken : "";
     }
@@ -157,6 +160,10 @@ public final class LocalRpcServer {
             }
             if ("/api/v1/nas/push".equals(path) && "POST".equals(method)) {
                 handleNasPush(ex);
+                return;
+            }
+            if ("/api/v1/mcp".equals(path) && "POST".equals(method)) {
+                handleMcpRpc(ex);
                 return;
             }
 
@@ -331,6 +338,16 @@ public final class LocalRpcServer {
         resp.addProperty("ok", true);
         resp.addProperty("destination", dest);
         sendJson(ex, 201, resp);
+    }
+
+    private void handleMcpRpc(HttpExchange ex) throws IOException {
+        JsonObject req = readJsonObject(ex);
+        JsonObject resp = mcpServer.handleJsonRpc(req);
+        if (resp == null) {
+            ex.sendResponseHeaders(204, -1);
+            return;
+        }
+        sendJson(ex, 200, resp);
     }
 
     private DownloadTask findTaskById(String taskId) {

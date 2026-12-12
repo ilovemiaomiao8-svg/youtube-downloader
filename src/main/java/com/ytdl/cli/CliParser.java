@@ -108,6 +108,8 @@ public final class CliParser {
                 opts.setVerbose(true);
             } else if ("-g".equals(arg) || "--gui".equals(arg)) {
                 opts.setGui(true);
+            } else if ("--mcp-server".equals(arg)) {
+                opts.setMcpServer(true);
             } else if ("-s".equals(arg) || "--search".equals(arg)) {
                 opts.setSearchQuery(requireNextValue(args, ++i, arg));
             } else if (arg.startsWith("--search=")) {
@@ -368,6 +370,7 @@ public final class CliParser {
                 + "General Options:\n"
                 + "  --verbose                        Enable verbose debug logging\n"
                 + "  -g, --gui                        Launch the desktop GUI window\n"
+                + "  --mcp-server                     Run as an MCP (Model Context Protocol) JSON-RPC 2.0 stdio server\n"
                 + "  -h, --help                       Show this help message\n"
                 + "  -v, --version                    Show version information\n"
                 + "\n"

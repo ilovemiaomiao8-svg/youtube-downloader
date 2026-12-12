@@ -27,6 +27,7 @@ public final class CliOptions {
     private boolean showHelp;
     private boolean showVersion;
     private boolean gui;
+    private boolean mcpServer;
 
     // Direct HTTP/HTTPS file download options
     private final Map<String, String> customHeaders = new LinkedHashMap<String, String>();
@@ -193,6 +194,14 @@ public final class CliOptions {
 
     public void setGui(boolean gui) {
         this.gui = gui;
+    }
+
+    public boolean isMcpServer() {
+        return mcpServer;
+    }
+
+    public void setMcpServer(boolean mcpServer) {
+        this.mcpServer = mcpServer;
     }
 
     public String getSearchQuery() {

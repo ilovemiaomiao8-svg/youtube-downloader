@@ -23,10 +23,79 @@
         <zxing.version>3.5.3</zxing.version>
         <slf4j.version>1.7.36</slf4j.version>
         <libtorrent4j.version>2.1.0-39</libtorrent4j.version>
+        <libtorrent4j.platform>libtorrent4j-windows</libtorrent4j.platform>
         <javafx.version>21.0.5</javafx.version>
+        <javafx.classifier>win</javafx.classifier>
         <atlantafx.version>2.1.0</atlantafx.version>
         <junit.version>4.13.2</junit.version>
     </properties>
+
+    <profiles>
+        <profile>
+            <id>win-x64</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                </os>
+            </activation>
+            <properties>
+                <javafx.classifier>win</javafx.classifier>
+                <libtorrent4j.platform>libtorrent4j-windows</libtorrent4j.platform>
+            </properties>
+        </profile>
+        <profile>
+            <id>mac-aarch64</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                    <arch>aarch64</arch>
+                </os>
+            </activation>
+            <properties>
+                <javafx.classifier>mac-aarch64</javafx.classifier>
+                <libtorrent4j.platform>libtorrent4j-macos</libtorrent4j.platform>
+            </properties>
+        </profile>
+        <profile>
+            <id>mac-x64</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                    <arch>x86_64</arch>
+                </os>
+            </activation>
+            <properties>
+                <javafx.classifier>mac</javafx.classifier>
+                <libtorrent4j.platform>libtorrent4j-macos</libtorrent4j.platform>
+            </properties>
+        </profile>
+        <profile>
+            <id>linux-x64</id>
+            <activation>
+                <os>
+                    <name>Linux</name>
+                    <arch>amd64</arch>
+                </os>
+            </activation>
+            <properties>
+                <javafx.classifier>linux</javafx.classifier>
+                <libtorrent4j.platform>libtorrent4j-linux</libtorrent4j.platform>
+            </properties>
+        </profile>
+        <profile>
+            <id>linux-aarch64</id>
+            <activation>
+                <os>
+                    <name>Linux</name>
+                    <arch>aarch64</arch>
+                </os>
+            </activation>
+            <properties>
+                <javafx.classifier>linux-aarch64</javafx.classifier>
+                <libtorrent4j.platform>libtorrent4j-linux</libtorrent4j.platform>
+            </properties>
+        </profile>
+    </profiles>
 
     <dependencies>
         <!-- JSON parsing for YouTube InnerTube API -->
@@ -63,7 +132,7 @@
         </dependency>
         <dependency>
             <groupId>org.libtorrent4j</groupId>
-            <artifactId>libtorrent4j-windows</artifactId>
+            <artifactId>${libtorrent4j.platform}</artifactId>
             <version>${libtorrent4j.version}</version>
         </dependency>
 
@@ -74,24 +143,24 @@
             <version>${slf4j.version}</version>
         </dependency>
 
-        <!-- JavaFX 21 UI Toolkit (explicit Windows classifiers for fat JAR packaging) -->
+        <!-- JavaFX 21 UI Toolkit (platform-selected via OS/arch Maven Profiles) -->
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-controls</artifactId>
             <version>${javafx.version}</version>
-            <classifier>win</classifier>
+            <classifier>${javafx.classifier}</classifier>
         </dependency>
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-graphics</artifactId>
             <version>${javafx.version}</version>
-            <classifier>win</classifier>
+            <classifier>${javafx.classifier}</classifier>
         </dependency>
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-base</artifactId>
             <version>${javafx.version}</version>
-            <classifier>win</classifier>
+            <classifier>${javafx.classifier}</classifier>
         </dependency>
 
         <!-- AtlantaFX modern desktop theme collection for JavaFX 21 -->

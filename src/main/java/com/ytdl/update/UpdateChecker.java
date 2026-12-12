@@ -265,12 +265,22 @@ public final class UpdateChecker {
     }
 
     private static SelectedAsset selectBestPortableAsset(JsonArray assets, boolean enforceTrustedHost) {
+        return selectBestPortableAssetForPlatform(
+                assets,
+                enforceTrustedHost,
+                System.getProperty("os.name", ""),
+                System.getProperty("os.arch", ""));
+    }
+
+    static SelectedAsset selectBestPortableAssetForPlatform(JsonArray assets,
+                                                            boolean enforceTrustedHost,
+                                                            String osName,
+                                                            String osArch) {
         if (assets == null || assets.size() == 0) {
             return null;
         }
         SelectedAsset best = null;
         int bestScore = -1;
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 
         for (JsonElement el : assets) {
             if (el == null || !el.isJsonObject()) {
@@ -292,7 +302,7 @@ public final class UpdateChecker {
                 continue;
             }
 
-            int score = scoreAsset(lower, isWindows);
+            int score = scoreAsset(lower, osName, osArch);
             if (score > bestScore) {
                 bestScore = score;
                 long size = obj.has("size") && obj.get("size").isJsonPrimitive()
@@ -304,15 +314,39 @@ public final class UpdateChecker {
         return best;
     }
 
-    private static int scoreAsset(String lowerName, boolean isWindows) {
+    /**
+     * Scores a GitHub Release asset filename for the given OS name and CPU architecture.
+     * Ensures Windows, macOS (arm64/x64), and Linux (x64/arm64) never select another OS's binary.
+     */
+    public static int scoreAsset(String lowerName, String osName, String osArch) {
+        if (lowerName == null || lowerName.isEmpty()) {
+            return -1;
+        }
+        String os = osName != null ? osName.toLowerCase(Locale.ROOT) : "";
+        String arch = osArch != null ? osArch.toLowerCase(Locale.ROOT) : "";
+        boolean isWindows = os.contains("win");
+        boolean isMac = os.contains("mac") || os.contains("darwin");
+        boolean isLinux = !isWindows && !isMac;
+        boolean isArm64 = arch.contains("aarch64") || arch.contains("arm64");
+
+        boolean mentionsWin = lowerName.contains("win");
+        boolean mentionsMac = lowerName.contains("mac") || lowerName.contains("darwin") || lowerName.contains("osx");
+        boolean mentionsLinux = lowerName.contains("linux");
+        boolean mentionsArm = lowerName.contains("arm64") || lowerName.contains("aarch64");
+        boolean mentionsX64 = lowerName.contains("x64") || lowerName.contains("x86_64") || lowerName.contains("amd64");
+        boolean isPortable = lowerName.contains("portable");
+
         if (isWindows) {
-            if (lowerName.contains("portable") && lowerName.contains("win") && lowerName.endsWith(".zip")) {
+            if (mentionsMac || mentionsLinux) {
+                return -1;
+            }
+            if (isPortable && mentionsWin && lowerName.endsWith(".zip")) {
                 return 100;
             }
-            if (lowerName.contains("portable") && lowerName.endsWith(".zip")) {
+            if (isPortable && lowerName.endsWith(".zip")) {
                 return 90;
             }
-            if (lowerName.contains("win") && lowerName.endsWith(".zip")) {
+            if (mentionsWin && lowerName.endsWith(".zip")) {
                 return 80;
             }
             if (lowerName.endsWith(".zip")) {
@@ -326,11 +360,53 @@ public final class UpdateChecker {
             }
             return 10;
         }
-        if (lowerName.endsWith(".jar")) {
-            return 80;
+
+        if (isMac) {
+            if (mentionsWin || mentionsLinux) {
+                return -1;
+            }
+            if (mentionsMac && (lowerName.endsWith(".zip") || lowerName.endsWith(".dmg"))) {
+                if (isArm64 && mentionsArm) {
+                    return 110;
+                }
+                if (!isArm64 && mentionsX64) {
+                    return 110;
+                }
+                if (!mentionsArm && !mentionsX64) {
+                    return 95;
+                }
+                // Wrong CPU architecture on macOS (e.g. x64 binary on Apple Silicon or vice versa)
+                return 55;
+            }
+            if (lowerName.endsWith(".jar")) {
+                return 80;
+            }
+            return 10;
         }
-        if (lowerName.endsWith(".tar.gz") || lowerName.endsWith(".zip")) {
-            return 60;
+
+        // Linux / BSD
+        if (isLinux) {
+            if (mentionsWin || mentionsMac) {
+                return -1;
+            }
+            if (mentionsLinux && (lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") || lowerName.endsWith(".zip"))) {
+                if (isArm64 && mentionsArm) {
+                    return 110;
+                }
+                if (!isArm64 && mentionsX64) {
+                    return 110;
+                }
+                if (!mentionsArm && !mentionsX64) {
+                    return 95;
+                }
+                return 55;
+            }
+            if (lowerName.endsWith(".jar")) {
+                return 80;
+            }
+            if (lowerName.endsWith(".tar.gz") || lowerName.endsWith(".zip")) {
+                return 60;
+            }
         }
         return 10;
     }
