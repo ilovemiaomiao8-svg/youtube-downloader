@@ -785,8 +785,10 @@ public final class MainWindow {
             DownloadService svc = taskManager.createService();
             if (svc.isFfmpegAvailable()) {
                 engineBadge.update(I18n.t("dock.engine.ffmpeg"), "pill-green");
+                engineBadge.setTooltip(new Tooltip(I18n.t("dock.engine.ffmpeg_tip")));
             } else {
                 engineBadge.update(I18n.t("dock.engine.pure"), "pill-blue");
+                engineBadge.setTooltip(new Tooltip(I18n.t("dock.engine.pure_tip")));
             }
         } catch (Exception ignored) {
         }
