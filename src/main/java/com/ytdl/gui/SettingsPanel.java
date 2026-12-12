@@ -3,11 +3,14 @@ package com.ytdl.gui;
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
 import com.ytdl.bt.BtConfig;
+import com.ytdl.cli.CliParser;
 import com.ytdl.download.TokenBucketRateLimiter;
 import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.dsm.SynologyApiException;
 import com.ytdl.nas.security.NasTlsException;
+import com.ytdl.update.UpdateChecker;
+import com.ytdl.update.UpdateInfo;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -37,6 +40,7 @@ import javafx.stage.Window;
 import javafx.util.Duration;
 
 import java.io.File;
+import java.util.function.Consumer;
 
 /**
  * Clean bilingual inline JavaFX + AtlantaFX settings page embedded inside YTDL Studio.
@@ -47,6 +51,7 @@ public final class SettingsPanel extends VBox {
     private final DownloadTaskManager taskManager;
     private final Runnable onSavedCallback;
     private final Runnable onLanguageChanged;
+    private final Consumer<UpdateInfo> onUpdateFound;
 
     private final ComboBox<String> languageCombo;
     private final TextField outputDirField;
@@ -104,15 +109,29 @@ public final class SettingsPanel extends VBox {
     private boolean nasClearSavedSecret = false;
     private String nasPendingTrustedCertSha256 = "";
 
+    // Application & Updates
+    private final CheckBox autoCheckUpdatesCheck;
+    private final Button checkUpdateBtn;
+    private final Label updateStatusLabel;
+
     public SettingsPanel(GuiConfig config,
                          DownloadTaskManager taskManager,
                          Runnable onSavedCallback,
                          Runnable onLanguageChanged) {
+        this(config, taskManager, onSavedCallback, onLanguageChanged, null);
+    }
+
+    public SettingsPanel(GuiConfig config,
+                         DownloadTaskManager taskManager,
+                         Runnable onSavedCallback,
+                         Runnable onLanguageChanged,
+                         Consumer<UpdateInfo> onUpdateFound) {
         super(16);
         this.config = config;
         this.taskManager = taskManager;
         this.onSavedCallback = onSavedCallback;
         this.onLanguageChanged = onLanguageChanged;
+        this.onUpdateFound = onUpdateFound;
 
         getStyleClass().add("app-canvas");
         setPadding(new Insets(22, 28, 20, 28));
@@ -480,6 +499,36 @@ public final class SettingsPanel extends VBox {
         biliBody.getChildren().addAll(biliStatusLabel, qrBtn, logoutBtn);
         content.getChildren().add(createSectionCard(I18n.t("settings.card.bili"), biliBody));
 
+        // --- Card 7: Application & Updates ---
+        GridPane updateGrid = createFormGrid();
+        r = 0;
+
+        Label versionLabel = new Label(I18n.t("settings.updates.version_value", CliParser.APP_VERSION));
+        versionLabel.getStyleClass().add("mono-text");
+        versionLabel.setTextFill(Theme.TEXT_PRIMARY);
+        addRow(updateGrid, r++, I18n.t("settings.updates.version_label"), versionLabel);
+
+        autoCheckUpdatesCheck = new CheckBox(I18n.t("settings.updates.auto_check"));
+        autoCheckUpdatesCheck.setSelected(config.isAutoCheckUpdates());
+        addRow(updateGrid, r++, I18n.t("settings.updates.auto_label"), autoCheckUpdatesCheck);
+
+        checkUpdateBtn = Theme.secondaryButton(I18n.t("settings.updates.check_btn"));
+        checkUpdateBtn.setOnAction(e -> triggerManualUpdateCheck());
+
+        Button openReleasesBtn = Theme.ghostButton(I18n.t("settings.updates.open_releases"));
+        openReleasesBtn.setOnAction(e -> Theme.openUrlInBrowser(UpdateChecker.RELEASES_PAGE_URL));
+
+        updateStatusLabel = new Label("");
+        updateStatusLabel.getStyleClass().add("muted-label");
+        updateStatusLabel.setWrapText(true);
+        HBox.setHgrow(updateStatusLabel, Priority.ALWAYS);
+
+        FlowPane updateActionRow = new FlowPane(10, 8, checkUpdateBtn, openReleasesBtn, updateStatusLabel);
+        updateActionRow.setAlignment(Pos.CENTER_LEFT);
+        addRow(updateGrid, r++, I18n.t("settings.updates.action_label"), updateActionRow);
+
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.updates"), updateGrid));
+
         ScrollPane scroll = new ScrollPane(content);
         scroll.getStyleClass().add("clean-scroll");
         scroll.setFitToWidth(true);
@@ -547,6 +596,7 @@ public final class SettingsPanel extends VBox {
         nasStagingModeCombo.getSelectionModel().select(stagingToIndex(nas.getStagingMode()));
         nasStagingDirField.setText(nas.getLocalStagingDir());
         nasEncrypted143Check.setSelected(nas.isSynologyEncryptedMode());
+        autoCheckUpdatesCheck.setSelected(config.isAutoCheckUpdates());
 
         refreshBilibiliStatus();
     }
@@ -562,6 +612,44 @@ public final class SettingsPanel extends VBox {
             biliStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
             biliStatusLabel.setText(I18n.t("settings.bili.logged_out"));
         }
+    }
+
+    private void triggerManualUpdateCheck() {
+        checkUpdateBtn.setDisable(true);
+        updateStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+        updateStatusLabel.setText(I18n.t("settings.updates.checking"));
+
+        Thread t = new Thread(() -> {
+            try {
+                UpdateChecker checker = new UpdateChecker(config.resolveProxyConfig());
+                UpdateInfo info = checker.checkLatest(CliParser.APP_VERSION);
+                Platform.runLater(() -> {
+                    checkUpdateBtn.setDisable(false);
+                    if (info.isUpdateAvailable()) {
+                        updateStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+                        updateStatusLabel.setText(I18n.t("settings.updates.found", info.getLatestVersion()));
+                        if (onUpdateFound != null) {
+                            onUpdateFound.accept(info);
+                        }
+                    } else if (info.isNoReleasePublished()) {
+                        updateStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+                        updateStatusLabel.setText(I18n.t("settings.updates.no_release", info.getCurrentVersion()));
+                    } else {
+                        updateStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+                        updateStatusLabel.setText(I18n.t("settings.updates.up_to_date", info.getCurrentVersion()));
+                    }
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    checkUpdateBtn.setDisable(false);
+                    updateStatusLabel.setTextFill(Theme.ACCENT_AMBER);
+                    updateStatusLabel.setText(I18n.t("settings.updates.fail", msg));
+                });
+            }
+        }, "ytdl-manual-update-check");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void openBilibiliQr() {
@@ -619,6 +707,7 @@ public final class SettingsPanel extends VBox {
         config.setOverwrite(overwriteCheck.isSelected());
         config.setDirectMaxDownBytesPerSec(directMaxRate);
         config.setBlockPrivateNet(blockPrivateNetCheck.isSelected());
+        config.setAutoCheckUpdates(autoCheckUpdatesCheck.isSelected());
 
         BtConfig bt = config.getBt();
         bt.setListenPort(getIntSpinnerValue(btPortSpinner));

@@ -27,6 +27,7 @@ import javafx.stage.Window;
 import java.awt.Desktop;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.net.URI;
 import java.net.URL;
 import java.util.Optional;
 
@@ -427,6 +428,30 @@ public final class Theme {
             } catch (Exception ignored) {
             }
         }, "ytdl-open-dir");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * Opens an HTTP/HTTPS URL in the user's default web browser on a daemon thread so FX UI never stalls.
+     */
+    public static void openUrlInBrowser(String url) {
+        if (url == null || url.trim().isEmpty()) {
+            return;
+        }
+        final String trimmed = url.trim();
+        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+            return;
+        }
+        Thread t = new Thread(() -> {
+            try {
+                URI uri = URI.create(trimmed);
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                    Desktop.getDesktop().browse(uri);
+                }
+            } catch (Exception ignored) {
+            }
+        }, "ytdl-open-url");
         t.setDaemon(true);
         t.start();
     }

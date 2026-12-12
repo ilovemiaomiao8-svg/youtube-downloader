@@ -1,4 +1,5 @@
 target/
+dist/
 downloads/
 *.mp4
 *.m4a

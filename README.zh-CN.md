@@ -82,8 +82,8 @@
       支持 DSM Web API 与 WebDAV、本地加密凭据存储、自签名证书 SHA-256 指纹固定（TOFU）与 2FA 双重验证；支持 NAS 文件浏览与多线程高速拉取、下载完成自动上传、SMB 本地暂存及 Download Station 24×7 远程挂机。
     </td>
     <td width="50%" valign="top">
-      <h3>&#128187; 桌面端 + 命令行 + 交互模式一体打包</h3>
-      双击 <code>ytdl-gui.bat</code> 启动桌面端，使用 <code>ytdl.bat</code> 执行自动化命令或交互终端，全部能力打包为单一可执行 Fat JAR。
+      <h3>&#128187; 免安装便携版 + 启动自动检查更新</h3>
+      Windows 免安装便携版内置精简 Java 21 运行时，解压后双击 <code>DownloadStudio.exe</code> 即用（无需安装 JDK），每次启动自动检测 GitHub Releases 新版本并支持一键下载更新；同时附带 <code>ytdl-cli.exe</code> 命令行模式。
     </td>
   </tr>
 </table>
@@ -101,6 +101,17 @@
 ---
 
 ## 快速开始
+
+### 方式一：下载 Windows 免安装版（推荐，无需安装 Java）
+
+1. 前往 [GitHub Releases](https://github.com/ilovemiaomiao8-svg/youtube-downloader/releases) 下载最新的 `DownloadStudio-<version>-windows-portable.zip`。
+2. 解压到任意目录，双击 **`DownloadStudio.exe`** 即可启动桌面端（命令行可使用同目录下的 `ytdl-cli.exe`）。
+3. 软件每次启动时都会自动检测 GitHub 新版本（也可在「偏好设置 → 应用与更新」中手动检查）。升级免安装版时，位于 `~/.ytdl/` 的配置、NAS 凭据与任务记录会自动保留。
+
+> [!TIP]
+> 如需在本地从源码构建免安装便携包（需 JDK 21+ 与 Maven），运行 `.\package-portable.bat` 即可在 `dist/` 生成免安装目录与 `.zip`；推送 `v*` 标签到 GitHub 时，GitHub Actions 会自动编译打包并发布 Release。
+
+### 方式二：从源码编译运行
 
 ### 环境要求
 

@@ -9,6 +9,8 @@ import com.ytdl.download.ChecksumVerifier;
 import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.InputClassifier;
+import com.ytdl.update.UpdateChecker;
+import com.ytdl.update.UpdateInfo;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.VideoInfo;
 import javafx.animation.KeyFrame;
@@ -67,6 +69,7 @@ public final class MainWindow {
 
     private static final AtomicReference<CliOptions> PENDING_OPTIONS = new AtomicReference<>();
     private static final AtomicReference<MainWindow> ACTIVE_WINDOW = new AtomicReference<>();
+    private static final AtomicReference<UpdateInfo> DETECTED_UPDATE = new AtomicReference<>();
 
     private enum NavPage {
         ALL_TASKS,
@@ -116,6 +119,7 @@ public final class MainWindow {
     private final Theme.PillBadge engineBadge;
     private final Button snailModeBtn;
     private final Button biliStatusBtn;
+    private final Button updateAlertBtn;
 
     // Workspace pages
     private final VBox downloadsPage;
@@ -333,6 +337,20 @@ public final class MainWindow {
         biliStatusBtn.setGraphicTextGap(8);
         biliStatusBtn.setOnAction(e -> openBilibiliQrLoginAndRefresh());
 
+        updateAlertBtn = new Button();
+        updateAlertBtn.getStyleClass().add("sidebar-pill");
+        updateAlertBtn.setMaxWidth(Double.MAX_VALUE);
+        updateAlertBtn.setGraphic(Icons.dot(8, Theme.ACCENT_GREEN));
+        updateAlertBtn.setGraphicTextGap(8);
+        updateAlertBtn.setTooltip(new Tooltip(I18n.t("dock.update.tooltip")));
+        updateAlertBtn.setOnAction(e -> {
+            UpdateInfo latest = DETECTED_UPDATE.get();
+            if (latest != null) {
+                presentUpdateDialog(latest);
+            }
+        });
+        refreshUpdateBadge();
+
         Button langQuickBtn = new Button(I18n.t("dock.lang.label"));
         langQuickBtn.getStyleClass().add("sidebar-pill");
         langQuickBtn.setMaxWidth(Double.MAX_VALUE);
@@ -348,7 +366,7 @@ public final class MainWindow {
             reloadForLanguageChange();
         });
 
-        statusDock.getChildren().addAll(speedCard, engineBadge, snailModeBtn, biliStatusBtn, langQuickBtn);
+        statusDock.getChildren().addAll(speedCard, engineBadge, updateAlertBtn, snailModeBtn, biliStatusBtn, langQuickBtn);
         sidebar.setBottom(statusDock);
         root.setLeft(sidebar);
 
@@ -665,7 +683,13 @@ public final class MainWindow {
                     refreshAutoUploadNasButton();
                     appendLog(I18n.t("log.settings_updated", config.getThreads(), config.getMaxConcurrentTasks()));
                 },
-                this::reloadForLanguageChange
+                this::reloadForLanguageChange,
+                info -> {
+                    DETECTED_UPDATE.set(info);
+                    refreshUpdateBadge();
+                    appendLog(I18n.t("log.update.available", info.getLatestVersion(), info.getCurrentVersion()));
+                    presentUpdateDialog(info);
+                }
         );
 
         StackPane workspaceHost = new StackPane(
@@ -725,6 +749,80 @@ public final class MainWindow {
     private void showFirstTime() {
         stage.centerOnScreen();
         stage.show();
+        if (config.isAutoCheckUpdates()) {
+            checkForUpdatesOnStartupAsync();
+        }
+    }
+
+    private void checkForUpdatesOnStartupAsync() {
+        Thread t = new Thread(() -> {
+            try {
+                UpdateChecker checker = new UpdateChecker(config.resolveProxyConfig());
+                UpdateInfo info = checker.checkLatest(CliParser.APP_VERSION);
+                Platform.runLater(() -> {
+                    MainWindow active = ACTIVE_WINDOW.get();
+                    if (active == null || !active.stage.isShowing()) {
+                        return;
+                    }
+                    if (info.isUpdateAvailable()) {
+                        DETECTED_UPDATE.set(info);
+                        active.refreshUpdateBadge();
+                        active.appendLog(I18n.t("log.update.available", info.getLatestVersion(), info.getCurrentVersion()));
+                        String skipped = config.getSkippedUpdateVersion();
+                        if (!info.getLatestVersion().equalsIgnoreCase(skipped)) {
+                            active.presentUpdateDialog(info);
+                        }
+                    } else if (info.isNoReleasePublished()) {
+                        active.appendLog(I18n.t("log.update.no_release"));
+                    } else {
+                        active.appendLog(I18n.t("log.update.up_to_date", info.getCurrentVersion()));
+                    }
+                });
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                Platform.runLater(() -> {
+                    MainWindow active = ACTIVE_WINDOW.get();
+                    if (active != null) {
+                        active.appendLog(I18n.t("log.update.fail", msg));
+                    }
+                });
+            }
+        }, "ytdl-startup-update-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void refreshUpdateBadge() {
+        UpdateInfo info = DETECTED_UPDATE.get();
+        boolean show = info != null && info.isUpdateAvailable();
+        setNodeVisible(updateAlertBtn, show);
+        if (show) {
+            updateAlertBtn.setText(I18n.t("dock.update.available", info.getLatestVersion()));
+        }
+    }
+
+    private void presentUpdateDialog(UpdateInfo info) {
+        if (info == null) {
+            return;
+        }
+        UpdateDialog.Action action = UpdateDialog.showDialog(stage, info);
+        if (action == UpdateDialog.Action.DOWNLOAD_PORTABLE && info.hasDirectAssetDownload()) {
+            taskManager.enqueueDirect(
+                    info.getAssetDownloadUrl(),
+                    null,
+                    info.getAssetName(),
+                    null,
+                    info.getAssetSha256().isEmpty() ? null : info.getAssetSha256(),
+                    config.getOutputDir());
+            switchPage(NavPage.ALL_TASKS);
+            appendLog(I18n.t("log.update.downloading", info.getAssetName()));
+        } else if (action == UpdateDialog.Action.OPEN_RELEASE_PAGE) {
+            Theme.openUrlInBrowser(info.getReleasePageUrl());
+        } else if (action == UpdateDialog.Action.SKIP_VERSION) {
+            config.setSkippedUpdateVersion(info.getLatestVersion());
+            config.save();
+            appendLog(I18n.t("log.update.skipped", info.getLatestVersion()));
+        }
     }
 
     /**

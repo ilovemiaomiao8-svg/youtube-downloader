@@ -44,6 +44,8 @@ public final class GuiConfig {
     private boolean overwrite = false;
     private long directMaxDownBytesPerSec = 0L;
     private boolean blockPrivateNet = false;
+    private boolean autoCheckUpdates = true;
+    private String skippedUpdateVersion = "";
     private BtConfig bt = new BtConfig();
     private NasConfig nas = new NasConfig();
 
@@ -178,6 +180,11 @@ public final class GuiConfig {
         if (directMaxDownBytesPerSec < 0L) {
             directMaxDownBytesPerSec = 0L;
         }
+        if (skippedUpdateVersion == null) {
+            skippedUpdateVersion = "";
+        } else {
+            skippedUpdateVersion = skippedUpdateVersion.trim();
+        }
         if (bt == null) {
             bt = new BtConfig();
         }
@@ -274,6 +281,22 @@ public final class GuiConfig {
 
     public void setBlockPrivateNet(boolean blockPrivateNet) {
         this.blockPrivateNet = blockPrivateNet;
+    }
+
+    public boolean isAutoCheckUpdates() {
+        return autoCheckUpdates;
+    }
+
+    public void setAutoCheckUpdates(boolean autoCheckUpdates) {
+        this.autoCheckUpdates = autoCheckUpdates;
+    }
+
+    public String getSkippedUpdateVersion() {
+        return skippedUpdateVersion;
+    }
+
+    public void setSkippedUpdateVersion(String skippedUpdateVersion) {
+        this.skippedUpdateVersion = skippedUpdateVersion != null ? skippedUpdateVersion.trim() : "";
     }
 
     public BtConfig getBt() {

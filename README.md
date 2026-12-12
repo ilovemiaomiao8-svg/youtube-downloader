@@ -82,8 +82,8 @@ Built with **JavaFX 21 + AtlantaFX (`PrimerDark`)**, YTDL Studio automatically d
       Native DSM Web API &amp; WebDAV support with encrypted credential storage, TOFU TLS certificate pinning, 2FA/OTP login, remote file browser + multi-threaded pull, auto-upload after download, SMB local staging, and Download Station remote offloading.
     </td>
     <td width="50%" valign="top">
-      <h3>&#128187; Desktop GUI + Direct &amp; Interactive CLI</h3>
-      Launch the full desktop workbench via <code>ytdl-gui.bat</code> (or <code>--gui</code>), run one-liner automation commands via <code>ytdl.bat</code>, or use the interactive terminal shell — all packaged into one executable Fat JAR.
+      <h3>&#128187; Portable Zero-Install + Auto-Update</h3>
+      Ready-to-run Windows portable ZIP bundles a trimmed Java 21 runtime (double-click <code>DownloadStudio.exe</code>, no JDK install needed) with automatic GitHub Release update checks on every startup, plus CLI &amp; interactive mode via <code>ytdl-cli.exe</code> / Fat JAR.
     </td>
   </tr>
 </table>
@@ -101,6 +101,17 @@ Built with **JavaFX 21 + AtlantaFX (`PrimerDark`)**, YTDL Studio automatically d
 ---
 
 ## Quick Start
+
+### Option A: Windows Portable Release (Recommended — No Java Required)
+
+1. Download `DownloadStudio-<version>-windows-portable.zip` from [GitHub Releases](https://github.com/ilovemiaomiao8-svg/youtube-downloader/releases).
+2. Extract anywhere and double-click **`DownloadStudio.exe`** (or run `ytdl-cli.exe` for CLI mode).
+3. The app automatically checks GitHub Releases for updates on every startup (you can also click **Check for Updates** in **Settings**). Your configuration, NAS credentials, and tasks in `~/.ytdl/` are preserved across portable upgrades.
+
+> [!TIP]
+> To build the portable ZIP locally from source on Windows (requires JDK 21+ & Maven), run `.\package-portable.bat`. Pushing a `v*` tag automatically publishes a new portable GitHub Release via GitHub Actions.
+
+### Option B: Build & Run from Source
 
 ### Prerequisites
 
