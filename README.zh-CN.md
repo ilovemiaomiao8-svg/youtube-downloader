@@ -58,32 +58,32 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#127912; 现代 JavaFX + AtlantaFX 桌面工作台</h3>
-      采用 JavaFX 21 与 AtlantaFX <code>PrimerDark</code> 主题、响应式不遮蔽双行工具栏、全矢量 SVG 图标，支持拖入 <code>.torrent</code> / <code>.txt</code> 批量导入，以及中英文自动识别与一键热切换。
+      <h3>&#127912; 桌面常驻主力体验 + 免安装无感自更新</h3>
+      JavaFX 21 与 AtlantaFX <code>PrimerDark</code> 暗黑工作台，支持最小化到系统托盘、完成桌面气泡通知、队列完成后休眠/关机（30 秒倒计时防误触）、可选剪贴板监听弹窗，以及<strong>SHA-256 强制校验的免安装版一键更新并重启</strong>。
     </td>
     <td width="50%" valign="top">
-      <h3>&#127916; YouTube &amp; B站高清下载（纯 Java 1080p60）</h3>
-      YouTube InnerTube 多端容灾与 403 尾段探测 + B站 DASH 与应用内扫码登录；内置 <code>org.mp4parser</code> 无损混流 H.264 + AAC，<strong>无需 yt-dlp 或 FFmpeg</strong> 即可开箱即用（安装 FFmpeg 可解锁 4K VP9/AV1）。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>&#9889; 多线程 HTTP/HTTPS 文件直链下载</h3>
-      分片并发加速、<code>.part.meta</code> 持久化断点续传、签发链接过期（HTTP 403）一键更新链接无损续传、SHA-256 / MD5 完整性校验、全局限速与「蜗牛模式」一键切速、SSRF 安全防护。
-    </td>
-    <td width="50%" valign="top">
-      <h3>&#127760; 内嵌 BitTorrent 引擎与种子聚合搜索</h3>
-      集成 <code>libtorrent4j</code> 支持磁力链接、InfoHash 与本地 <code>.torrent</code> 种子，提供多文件按需勾选、上传限速与 SSD 护盘写队列策略，内置多源并发公开种子搜索。
+      <h3>&#127916; 流媒体全能（合集/多P、字幕弹幕、HLS、yt-dlp）</h3>
+      默认纯 Java 1080p60 下载（无需外部依赖），支持 YouTube 播放列表 / B站多 P 合集番剧批量勾选、<code>.srt</code> 字幕与 B站 XML&rarr;ASS 弹幕转换、AES-128 HLS (<code>.m3u8</code>) 多线程分片下载，及可选一键托管 <code>yt-dlp</code> / FFmpeg 解锁 1000+ 站点与 4K。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#128421;&#65039; 群晖 Synology NAS 深度集成</h3>
-      支持 DSM Web API 与 WebDAV、本地加密凭据存储、自签名证书 SHA-256 指纹固定（TOFU）与 2FA 双重验证；支持 NAS 文件浏览与多线程高速拉取、下载完成自动上传、SMB 本地暂存及 Download Station 24×7 远程挂机。
+      <h3>&#9889; 多线程直链、定时计划调度与自动归档</h3>
+      分片并发加速、<code>.part.meta</code> 持久化断点续传、签发链接过期一键更新续传、SHA-256/MD5 校验、全局限速与蜗牛模式；支持按星期与静音时段自动限速/暂停与闲时恢复，及本地文件按后缀自动分类归档。
     </td>
     <td width="50%" valign="top">
-      <h3>&#128187; 免安装便携版 + 启动自动检查更新</h3>
-      Windows 免安装便携版内置精简 Java 21 运行时，解压后双击 <code>DownloadStudio.exe</code> 即用（无需安装 JDK），每次启动自动检测 GitHub Releases 新版本并支持一键下载更新；同时附带 <code>ytdl-cli.exe</code> 命令行模式。
+      <h3>&#127760; 内嵌 BitTorrent、聚合搜种与 Tracker 自动更新</h3>
+      集成 <code>libtorrent4j</code> 支持磁力链接、InfoHash 与 <code>.torrent</code>，支持多文件勾选、上传限速、SSD 护盘写队列与多源聚合搜索，并内置多镜像公开 BT Tracker 每周自动更新缓存。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>&#128421;&#65039; 群晖 Synology NAS 深度工作台</h3>
+      支持多 NAS 配置档切换、DSM Web API 与 WebDAV、DPAPI/AES-256-GCM 凭据加密、TOFU 证书指纹固定与 2FA；支持按扩展名智能分目录上传、Emby / Jellyfin / Plex 媒体库自动刷新联动与存储卷可用空间监控。
+    </td>
+    <td width="50%" valign="top">
+      <h3>&#129302; 浏览器扩展、本地安全 RPC 与 MCP Server</h3>
+      仅监听 <code>127.0.0.1</code> 的 Bearer 鉴权 HTTP RPC，配套 Chrome/Edge Manifest V3 浏览器接管扩展（<code>browser-extension/</code>）；内置标准 <strong>MCP JSON-RPC 2.0 接口</strong>（<code>--mcp-server</code> 与 <code>/api/v1/mcp</code>），并支持 Win / macOS / Linux 三端免安装打包。
     </td>
   </tr>
 </table>
@@ -102,14 +102,17 @@
 
 ## 快速开始
 
-### 方式一：下载 Windows 免安装版（推荐，无需安装 Java）
+### 方式一：下载三端免安装版（Windows / macOS / Linux，无需安装 Java）
 
-1. 前往 [GitHub Releases](https://github.com/ilovemiaomiao8-svg/youtube-downloader/releases) 下载最新的 `DownloadStudio-<version>-windows-portable.zip`。
-2. 解压到任意目录，双击 **`DownloadStudio.exe`** 即可启动桌面端（命令行可使用同目录下的 `ytdl-cli.exe`）。
-3. 软件每次启动时都会自动检测 GitHub 新版本（也可在「偏好设置 → 应用与更新」中手动检查）。升级免安装版时，位于 `~/.ytdl/` 的配置、NAS 凭据与任务记录会自动保留。
+1. 前往 [GitHub Releases](https://github.com/ilovemiaomiao8-svg/youtube-downloader/releases) 下载对应系统的免安装压缩包：
+   - Windows：`DownloadStudio-<version>-windows-portable.zip`（含 `DownloadStudio.exe` 与 `ytdl-cli.exe`）
+   - macOS（Apple Silicon / Intel）：`DownloadStudio-<version>-macos-<arch>-portable.zip`
+   - Linux（`x64` / `arm64`）：`DownloadStudio-<version>-linux-<arch>-portable.tar.gz`
+2. 解压到任意目录即可直接运行桌面端（命令行与 `--mcp-server` 可使用同目录的 `ytdl-cli`）。
+3. 每次启动自动按当前系统与架构匹配 GitHub Releases 新版本，Windows 免安装版支持 SHA-256 校验后一键更新并自动重启；`~/.ytdl/` 中的配置、加密 NAS 凭据与任务记录自动保留。
 
 > [!TIP]
-> 如需在本地从源码构建免安装便携包（需 JDK 21+ 与 Maven），运行 `.\package-portable.bat` 即可在 `dist/` 生成免安装目录与 `.zip`；推送 `v*` 标签到 GitHub 时，GitHub Actions 会自动编译打包并发布 Release。
+> 本地从源码打包免安装版（需 JDK 21+ 与 Maven）：Windows 运行 `.\package-portable.bat`，macOS / Linux 运行 `./package-portable.sh`；推送 `v*` 标签后 GitHub Actions 将自动矩阵构建并发布三端免安装包。
 
 ### 方式二：从源码编译运行
 
@@ -193,6 +196,7 @@ flowchart LR
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
 | `--gui` | 启动 JavaFX + AtlantaFX 桌面工作台 | 双击无参自动启动 |
+| `--mcp-server` | 启动标准 MCP JSON-RPC 2.0 stdio 服务（供 AI Agent 接入） | `false` |
 | `-o, --output <path>` | 保存目录或指定输出文件路径 | `./downloads` |
 | `-q, --quality <preset>` | `best`、`2160p`/`4k`、`1440p`、`1080p`、`720p`、`480p`、`360p`、`progressive`、`audio` | `best` |
 | `-F, --list-formats, -i` | 仅探测元数据与可用流列表，不执行下载 | `false` |
@@ -218,31 +222,36 @@ flowchart LR
 
 ```text
 youtube-downloader/
-├── pom.xml                                  # Maven 配置（Java 21 + JavaFX 21 + AtlantaFX + Fat JAR）
-├── ytdl-gui.bat                             # Windows 桌面端启动脚本
-├── ytdl.bat / ytdl.ps1                      # Windows 命令行启动脚本
-├── build.bat                                # 一键构建与测试脚本
+├── pom.xml                                  # Maven 配置（Java 21 + Win/macOS/Linux 自动平台 Profile）
+├── package-portable.bat / .sh               # 跨平台 jlink + jpackage 免安装打包脚本
+├── browser-extension/                       # Chrome / Edge Manifest V3 浏览器接管扩展
+├── ytdl-gui.bat / ytdl.bat / build.bat      # Windows 启动与一键构建脚本
 ├── README.md / README.zh-CN.md              # 中英文双语文档
 ├── docs/assets/                             # Banner 与界面预览图
 └── src/
     ├── main/
     │   ├── java/com/ytdl/
-    │   │   ├── Main.java                    # CLI 与 GUI 统一入口
+    │   │   ├── Main.java                    # CLI、GUI 与 --mcp-server 统一入口
     │   │   ├── DownloadService.java         # 视频解析、下载与混流调度
     │   │   ├── bilibili/                    # B站 WBI 签名、DASH 解析与扫码登录
-    │   │   ├── bt/                          # libtorrent4j 引擎、护盘配置与种子搜索
+    │   │   ├── bt/                          # libtorrent4j 引擎、Tracker 自动更新与种子搜索
     │   │   ├── cli/                         # 命令行解析、交互终端与进度条
-    │   │   ├── download/                    # 多线程分片下载、断点续传与令牌桶限速
-    │   │   ├── gui/                         # JavaFX 21 + AtlantaFX 桌面工作台与中英国际化
+    │   │   ├── download/                    # 多线程直链、HLS (.m3u8)、断点续传、限速与定时调度
+    │   │   ├── gui/                         # JavaFX 21 + AtlantaFX 工作台、托盘、剪贴板监听与国际化
+    │   │   ├── mcp/                         # 标准 MCP JSON-RPC 2.0 Server
+    │   │   ├── media/                       # 合集/多P解析与字幕/弹幕转换器
     │   │   ├── mux/                         # 纯 Java MP4 混流（mp4parser）与 FFmpeg 混流
-    │   │   ├── nas/                         # 群晖 DSM API、WebDAV、TLS 指纹固定与 SMB 暂存
+    │   │   ├── nas/                         # 群晖 DSM/WebDAV、多NAS配置档、智能路由与媒体库刷新
     │   │   ├── net/                         # 系统代理检测、HTTP 客户端与输入分类器
-    │   │   ├── util/                        # 跨平台文件名清洗与格式化工具
+    │   │   ├── rpc/                         # 本机 127.0.0.1 Bearer 鉴权 HTTP RPC 服务
+    │   │   ├── tools/                       # 可选一键托管 yt-dlp 与 FFmpeg 引擎
+    │   │   ├── update/                      # 跨平台 GitHub Release 检测与免安装无感自更新
+    │   │   ├── util/                        # 文件名清洗、本地自动归档、电源动作与格式化工具
     │   │   └── youtube/                     # InnerTube 多端配置、探测与画质选择
     │   └── resources/com/ytdl/gui/
     │       ├── styles.css                   # AtlantaFX PrimerDark 定制样式表
     │       └── i18n/                        # messages_zh_CN.properties & messages_en_US.properties
-    └── test/java/com/ytdl/                  # JUnit 全量单元测试（150+ 用例）
+    └── test/java/com/ytdl/                  # JUnit 全量单元测试（181 个用例）
 ```
 
 </details>

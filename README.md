@@ -58,32 +58,32 @@ Built with **JavaFX 21 + AtlantaFX (`PrimerDark`)**, YTDL Studio automatically d
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#127912; Modern JavaFX + AtlantaFX Studio</h3>
-      Clean dark workspace powered by JavaFX 21 &amp; AtlantaFX <code>PrimerDark</code>, responsive non-overlapping action bar, drag-and-drop <code>.torrent</code> / <code>.txt</code> batch import, and automatic English / Simplified Chinese i18n.
+      <h3>&#127912; Desktop Resident UX &amp; Self-Update</h3>
+      JavaFX 21 &amp; AtlantaFX <code>PrimerDark</code> workspace with system tray minimize-to-background, desktop completion notifications, post-queue Sleep/Shutdown (30s countdown), optional clipboard link watcher, and <strong>one-click SHA-256 verified portable self-update</strong>.
     </td>
     <td width="50%" valign="top">
-      <h3>&#127916; YouTube &amp; Bilibili (Pure-Java 1080p60)</h3>
-      Resilient YouTube InnerTube extraction with 403 tail-range probing + Bilibili DASH with in-app QR code sign-in. Bundles <code>org.mp4parser</code> to mux H.264 + AAC into MP4 with <strong>no yt-dlp or FFmpeg required</strong> (optional FFmpeg unlocks 4K VP9/AV1).
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>&#9889; Multi-Threaded HTTP Direct Downloads</h3>
-      Parallel range-chunked transfer with persistent <code>.part.meta</code> resume checkpoints, expired link (HTTP 403) seamless URL refresh, SHA-256 / MD5 checksum verification, global rate limits &amp; one-click Snail Mode, and SSRF protection.
-    </td>
-    <td width="50%" valign="top">
-      <h3>&#127760; Embedded BitTorrent Engine &amp; Search</h3>
-      Integrated <code>libtorrent4j</code> engine supporting Magnet URIs, InfoHash, and local <code>.torrent</code> files with selective file picking, upload caps, SSD disk-write protection, and parallel multi-indexer torrent search.
+      <h3>&#127916; Video, Playlists, Subtitles, HLS &amp; yt-dlp</h3>
+      Pure-Java 1080p60 YouTube &amp; Bilibili downloads (no external binaries required), multi-episode playlist/bangumi picker, <code>.srt</code> subtitles &amp; Bilibili XML&rarr;ASS danmaku, native multi-threaded AES-128 HLS (<code>.m3u8</code>) downloader, plus optional one-click managed <code>yt-dlp</code> / FFmpeg for 1000+ sites &amp; 4K.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#128421;&#65039; Synology NAS Integration</h3>
-      Native DSM Web API &amp; WebDAV support with encrypted credential storage, TOFU TLS certificate pinning, 2FA/OTP login, remote file browser + multi-threaded pull, auto-upload after download, SMB local staging, and Download Station remote offloading.
+      <h3>&#9889; Multi-Threaded HTTP, Scheduler &amp; Auto-Sort</h3>
+      Parallel range-chunked transfer with persistent <code>.part.meta</code> resume, expired-link refresh, SHA-256/MD5 verification, global rate caps &amp; Snail Mode, quiet-hours speed/pause scheduler, and automatic local folder categorization by file type.
     </td>
     <td width="50%" valign="top">
-      <h3>&#128187; Portable Zero-Install + Auto-Update</h3>
-      Ready-to-run Windows portable ZIP bundles a trimmed Java 21 runtime (double-click <code>DownloadStudio.exe</code>, no JDK install needed) with automatic GitHub Release update checks on every startup, plus CLI &amp; interactive mode via <code>ytdl-cli.exe</code> / Fat JAR.
+      <h3>&#127760; Embedded BitTorrent, Search &amp; Auto Trackers</h3>
+      Integrated <code>libtorrent4j</code> engine with Magnet / InfoHash / <code>.torrent</code> support, selective file picking, upload caps, SSD disk-write protection, parallel multi-indexer torrent search, and automatic weekly public tracker list updates.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>&#128421;&#65039; Synology NAS Deep Workbench</h3>
+      Multi-NAS profiles, native DSM Web API &amp; WebDAV with DPAPI/AES-256-GCM encrypted credentials, TOFU TLS pinning, 2FA/OTP, remote file browser + pull, extension-based smart upload routing, Emby / Jellyfin / Plex library refresh webhooks, and storage volume capacity monitoring.
+    </td>
+    <td width="50%" valign="top">
+      <h3>&#129302; Browser Extension, Local RPC &amp; MCP Server</h3>
+      Loopback-only (<code>127.0.0.1</code>) Bearer-authenticated HTTP RPC powering the bundled Chrome/Edge MV3 companion extension (<code>browser-extension/</code>), plus a standard <strong>MCP JSON-RPC 2.0 server</strong> (<code>--mcp-server</code> &amp; <code>/api/v1/mcp</code>) for AI agents and cross-platform Win/macOS/Linux portable builds.
     </td>
   </tr>
 </table>
@@ -102,14 +102,17 @@ Built with **JavaFX 21 + AtlantaFX (`PrimerDark`)**, YTDL Studio automatically d
 
 ## Quick Start
 
-### Option A: Windows Portable Release (Recommended — No Java Required)
+### Option A: Portable Release — Windows / macOS / Linux (Recommended — No Java Required)
 
-1. Download `DownloadStudio-<version>-windows-portable.zip` from [GitHub Releases](https://github.com/ilovemiaomiao8-svg/youtube-downloader/releases).
-2. Extract anywhere and double-click **`DownloadStudio.exe`** (or run `ytdl-cli.exe` for CLI mode).
-3. The app automatically checks GitHub Releases for updates on every startup (you can also click **Check for Updates** in **Settings**). Your configuration, NAS credentials, and tasks in `~/.ytdl/` are preserved across portable upgrades.
+1. Download the portable package for your OS from [GitHub Releases](https://github.com/ilovemiaomiao8-svg/youtube-downloader/releases):
+   - Windows: `DownloadStudio-<version>-windows-portable.zip` (`DownloadStudio.exe` / `ytdl-cli.exe`)
+   - macOS (Apple Silicon / Intel): `DownloadStudio-<version>-macos-<arch>-portable.zip`
+   - Linux (`x64` / `arm64`): `DownloadStudio-<version>-linux-<arch>-portable.tar.gz`
+2. Extract anywhere and launch **`DownloadStudio`** (or run `ytdl-cli` for CLI / `--mcp-server` mode).
+3. The app automatically checks GitHub Releases for updates on every startup (and supports one-click SHA-256 verified self-update on Windows portable builds). Your settings, encrypted NAS credentials, and tasks in `~/.ytdl/` are preserved across upgrades.
 
 > [!TIP]
-> To build the portable ZIP locally from source on Windows (requires JDK 21+ & Maven), run `.\package-portable.bat`. Pushing a `v*` tag automatically publishes a new portable GitHub Release via GitHub Actions.
+> To build a portable package locally from source (requires JDK 21+ & Maven), run `.\package-portable.bat` on Windows or `./package-portable.sh` on macOS/Linux. Pushing a `v*` tag automatically builds and publishes all 3 platforms via GitHub Actions.
 
 ### Option B: Build & Run from Source
 
@@ -193,6 +196,7 @@ flowchart LR
 | Option | Description | Default |
 | --- | --- | --- |
 | `--gui` | Launch the JavaFX + AtlantaFX desktop studio | Auto when double-clicked |
+| `--mcp-server` | Run as a standard MCP JSON-RPC 2.0 stdio server for AI agents | `false` |
 | `-o, --output <path>` | Output directory or explicit file path | `./downloads` |
 | `-q, --quality <preset>` | `best`, `2160p`/`4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `progressive`, `audio` | `best` |
 | `-F, --list-formats, -i` | Inspect video/file metadata & formats without downloading | `false` |
@@ -218,31 +222,36 @@ flowchart LR
 
 ```text
 youtube-downloader/
-├── pom.xml                                  # Maven config (Java 21 + JavaFX 21 + AtlantaFX + Shade Fat JAR)
-├── ytdl-gui.bat                             # Windows Desktop GUI launcher
-├── ytdl.bat / ytdl.ps1                      # Windows CLI launchers
-├── build.bat                                # One-click build and test script
+├── pom.xml                                  # Maven config (Java 21 + OS/arch Profiles for Win/macOS/Linux)
+├── package-portable.bat / .sh               # Cross-platform jlink + jpackage portable packagers
+├── browser-extension/                       # Chrome / Edge Manifest V3 companion extension
+├── ytdl-gui.bat / ytdl.bat / build.bat      # Windows launchers & one-click build script
 ├── README.md / README.zh-CN.md              # Bilingual documentation (English / Simplified Chinese)
 ├── docs/assets/                             # Banners & UI previews
 └── src/
     ├── main/
     │   ├── java/com/ytdl/
-    │   │   ├── Main.java                    # Unified CLI & GUI entry point
+    │   │   ├── Main.java                    # Unified CLI, GUI & --mcp-server entry point
     │   │   ├── DownloadService.java         # Video extraction, download & mux orchestration
     │   │   ├── bilibili/                    # Bilibili WBI signer, DASH client & QR sign-in
-    │   │   ├── bt/                          # libtorrent4j engine, config & multi-indexer search
+    │   │   ├── bt/                          # libtorrent4j engine, tracker auto-updater & torrent search
     │   │   ├── cli/                         # CLI parser, interactive shell & progress printers
-    │   │   ├── download/                    # Multi-threaded chunked engine, resume & rate limiter
-    │   │   ├── gui/                         # JavaFX 21 + AtlantaFX workspace, dialogs & I18n engine
+    │   │   ├── download/                    # Chunked HTTP, HLS (.m3u8), resume, rate limiter & scheduler
+    │   │   ├── gui/                         # JavaFX 21 + AtlantaFX studio, tray, clipboard & I18n
+    │   │   ├── mcp/                         # Standard MCP JSON-RPC 2.0 server for AI agents
+    │   │   ├── media/                       # Playlist/multi-P extractor & subtitle/danmaku converter
     │   │   ├── mux/                         # Pure-Java MP4 muxer (mp4parser) & FFmpeg muxer
-    │   │   ├── nas/                         # Synology DSM API, WebDAV, TLS TOFU & SMB staging
-    │   │   ├── net/                         # Proxy detector, HTTP helper, input classifier
-    │   │   ├── util/                        # Filename sanitizer & formatters
+    │   │   ├── nas/                         # Synology DSM/WebDAV, multi-NAS, smart routing & media refresh
+    │   │   ├── net/                         # Proxy detector, HTTP helper & input classifier
+    │   │   ├── rpc/                         # Localhost Bearer-authenticated HTTP RPC server
+    │   │   ├── tools/                       # Optional managed yt-dlp & FFmpeg installer/runner
+    │   │   ├── update/                      # Cross-platform GitHub Release checker & portable self-updater
+    │   │   ├── util/                        # Filename sanitizer, auto-categorizer, power actions & formatters
     │   │   └── youtube/                     # InnerTube client profiles, probing & format selector
     │   └── resources/com/ytdl/gui/
     │       ├── styles.css                   # Custom AtlantaFX PrimerDark stylesheet
     │       └── i18n/                        # messages_en_US.properties & messages_zh_CN.properties
-    └── test/java/com/ytdl/                  # Comprehensive JUnit test suite (150+ tests)
+    └── test/java/com/ytdl/                  # Comprehensive JUnit test suite (181 tests)
 ```
 
 </details>
