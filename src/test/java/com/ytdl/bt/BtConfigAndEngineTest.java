@@ -98,7 +98,7 @@ public class BtConfigAndEngineTest {
         assertTrue(sp.getDhtBootstrapNodes().contains("87.98.162.88:6881"));
         assertTrue(BtNetworkHelper.isTunAddress("172.19.0.1"));
         assertTrue(BtNetworkHelper.isTunAddress("198.18.0.55"));
-        assertFalse(BtNetworkHelper.isTunAddress("192.168.31.245"));
+        assertFalse(BtNetworkHelper.isTunAddress("192.168.1.100"));
         assertEquals(settings_pack.proxy_type_t.socks5.swigValue(),
                 sp.getInteger(settings_pack.int_types.proxy_type.swigValue()));
         assertEquals("127.0.0.1", sp.getString(settings_pack.string_types.proxy_hostname.swigValue()));

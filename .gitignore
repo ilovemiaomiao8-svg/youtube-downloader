@@ -5,7 +5,26 @@ downloads/
 *.webm
 *.mkv
 *.part
+*.part.meta
+*.torrent
 .idea/
 *.iml
 .DS_Store
 Thumbs.db
+
+# Local configs, NAS credentials, keys & cookies (never commit)
+.ytdl/
+gui_config.json
+gui_tasks.json
+nas.key
+bilibili_cookies.txt
+cookies.txt
+*cookies*.txt
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore

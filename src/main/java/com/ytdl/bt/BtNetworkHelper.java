@@ -30,7 +30,7 @@ public final class BtNetworkHelper {
 
     /**
      * When a TUN/VPN virtual adapter is active on the host, returns the best physical LAN/WLAN
-     * IPv4 address (e.g. {@code 192.168.31.245}) to bind libtorrent's listen & outgoing interfaces to.
+     * IPv4 address (e.g. {@code 192.168.1.100}) to bind libtorrent's listen & outgoing interfaces to.
      * Returns {@code null} when no TUN/VPN adapter is detected or no suitable physical IPv4 exists.
      */
     public static String detectPhysicalIpv4IfTunActive() {
