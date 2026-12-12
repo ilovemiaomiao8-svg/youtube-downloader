@@ -30,6 +30,10 @@ public final class Main {
     static {
         // Enable JVM system proxy support before any networking classes initialize
         System.setProperty("java.net.useSystemProxies", "true");
+        // Raise default HTTP keep-alive connection pool limit (JVM default is 5) for multi-chunk downloads
+        if (System.getProperty("http.maxConnections") == null) {
+            System.setProperty("http.maxConnections", "32");
+        }
     }
 
     private Main() {
