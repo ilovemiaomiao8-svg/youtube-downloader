@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.ytdl.bt.BtConfig;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.security.SecureFilePermissions;
 import com.ytdl.net.ProxyConfig;
 
 import java.io.File;
@@ -124,12 +125,14 @@ public final class GuiConfig {
             }
             File tmp = new File(file.getAbsolutePath() + ".tmp");
             Files.write(tmp.toPath(), GSON.toJson(this).getBytes(StandardCharsets.UTF_8));
+            SecureFilePermissions.restrictToOwnerOnly(tmp.toPath());
             try {
                 Files.move(tmp.toPath(), file.toPath(),
                         StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (IOException e) {
                 Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+            SecureFilePermissions.restrictToOwnerOnly(file.toPath());
         } catch (IOException ignored) {
         }
     }

@@ -24,6 +24,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Lightweight, proxy-aware HTTP helper built on standard Java HttpURLConnection.
@@ -47,13 +50,15 @@ public final class HttpHelper {
     private final int readTimeoutMs;
     private final Path cookieFile;
     private final boolean blockPrivateNet;
+    private final SSLSocketFactory sslSocketFactory;
+    private final HostnameVerifier hostnameVerifier;
 
     public HttpHelper(ProxyConfig proxyConfig) {
-        this(proxyConfig, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS, null, false);
+        this(proxyConfig, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS, null, false, null, null);
     }
 
     public HttpHelper(ProxyConfig proxyConfig, int connectTimeoutMs, int readTimeoutMs) {
-        this(proxyConfig, connectTimeoutMs, readTimeoutMs, null, false);
+        this(proxyConfig, connectTimeoutMs, readTimeoutMs, null, false, null, null);
     }
 
     public HttpHelper(ProxyConfig proxyConfig,
@@ -61,11 +66,23 @@ public final class HttpHelper {
                       int readTimeoutMs,
                       Path cookieFile,
                       boolean blockPrivateNet) {
+        this(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet, null, null);
+    }
+
+    public HttpHelper(ProxyConfig proxyConfig,
+                      int connectTimeoutMs,
+                      int readTimeoutMs,
+                      Path cookieFile,
+                      boolean blockPrivateNet,
+                      SSLSocketFactory sslSocketFactory,
+                      HostnameVerifier hostnameVerifier) {
         this.proxyConfig = proxyConfig != null ? proxyConfig : ProxyConfig.direct();
         this.connectTimeoutMs = connectTimeoutMs;
         this.readTimeoutMs = readTimeoutMs;
         this.cookieFile = cookieFile;
         this.blockPrivateNet = blockPrivateNet;
+        this.sslSocketFactory = sslSocketFactory;
+        this.hostnameVerifier = hostnameVerifier;
     }
 
     public ProxyConfig getProxyConfig() {
@@ -89,15 +106,31 @@ public final class HttpHelper {
     }
 
     public HttpHelper withCookieFile(Path cookieFile) {
-        return new HttpHelper(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet);
+        return new HttpHelper(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet,
+                sslSocketFactory, hostnameVerifier);
     }
 
     public HttpHelper withBlockPrivateNet(boolean blockPrivateNet) {
-        return new HttpHelper(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet);
+        return new HttpHelper(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet,
+                sslSocketFactory, hostnameVerifier);
     }
 
     public HttpHelper withReadTimeoutMs(int readTimeoutMs) {
-        return new HttpHelper(proxyConfig, connectTimeoutMs, Math.max(100, readTimeoutMs), cookieFile, blockPrivateNet);
+        return new HttpHelper(proxyConfig, connectTimeoutMs, Math.max(100, readTimeoutMs), cookieFile, blockPrivateNet,
+                sslSocketFactory, hostnameVerifier);
+    }
+
+    public HttpHelper withTls(SSLSocketFactory sslSocketFactory, HostnameVerifier hostnameVerifier) {
+        return new HttpHelper(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet,
+                sslSocketFactory, hostnameVerifier);
+    }
+
+    public SSLSocketFactory getSslSocketFactory() {
+        return sslSocketFactory;
+    }
+
+    public HostnameVerifier getHostnameVerifier() {
+        return hostnameVerifier;
     }
 
     /**
@@ -426,6 +459,15 @@ public final class HttpHelper {
             throws IOException {
         URL url = uri.toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection(proxyConfig.getProxy());
+        if (conn instanceof HttpsURLConnection) {
+            HttpsURLConnection httpsConn = (HttpsURLConnection) conn;
+            if (sslSocketFactory != null) {
+                httpsConn.setSSLSocketFactory(sslSocketFactory);
+            }
+            if (hostnameVerifier != null) {
+                httpsConn.setHostnameVerifier(hostnameVerifier);
+            }
+        }
         conn.setRequestMethod(method);
         conn.setConnectTimeout(connectTimeoutMs);
         conn.setReadTimeout(readTimeoutMs);
