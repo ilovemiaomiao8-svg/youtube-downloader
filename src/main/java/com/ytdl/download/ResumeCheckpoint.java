@@ -60,6 +60,7 @@ public final class ResumeCheckpoint {
     private boolean supportsRange;
     private String expectedChecksum;
     private long updatedAtEpochMs;
+    private long stateVersion;
 
     private final long flushIntervalNs;
     private volatile boolean dirty;
@@ -254,6 +255,7 @@ public final class ResumeCheckpoint {
                 this.expectedChecksum = metadata.getServerDigest();
             }
             this.updatedAtEpochMs = System.currentTimeMillis();
+            this.stateVersion++;
             this.dirty = true;
         } finally {
             stateLock.unlock();
@@ -270,6 +272,7 @@ public final class ResumeCheckpoint {
                 this.finalUrl = newFinalUrl;
             }
             this.updatedAtEpochMs = System.currentTimeMillis();
+            this.stateVersion++;
             this.dirty = true;
         } finally {
             stateLock.unlock();
@@ -447,6 +450,7 @@ public final class ResumeCheckpoint {
         try {
             completedChunks.set(chunkIndex);
             updatedAtEpochMs = System.currentTimeMillis();
+            stateVersion++;
             dirty = true;
             completedAll = completedChunks.cardinality() >= totalChunks;
         } finally {
@@ -481,11 +485,19 @@ public final class ResumeCheckpoint {
      * and Windows-resilient atomic rename retries.
      */
     public void save() throws IOException {
-        PersistedState snapshot = captureSnapshot();
-        byte[] jsonBytes = GSON.toJson(snapshot).getBytes(StandardCharsets.UTF_8);
-
         ioLock.lock();
         try {
+            long snapshotVersion;
+            PersistedState snapshot;
+            stateLock.lock();
+            try {
+                snapshotVersion = stateVersion;
+                snapshot = captureSnapshotLocked();
+            } finally {
+                stateLock.unlock();
+            }
+            byte[] jsonBytes = GSON.toJson(snapshot).getBytes(StandardCharsets.UTF_8);
+
             File parent = metaFile.getAbsoluteFile().getParentFile();
             if (parent != null && !parent.exists()) {
                 parent.mkdirs();
@@ -509,7 +521,7 @@ public final class ResumeCheckpoint {
             // Clear dirty only if no newer mutation happened since snapshot
             stateLock.lock();
             try {
-                if (updatedAtEpochMs <= snapshot.updatedAtEpochMs) {
+                if (stateVersion == snapshotVersion) {
                     dirty = false;
                 }
             } finally {
@@ -539,28 +551,23 @@ public final class ResumeCheckpoint {
         }
     }
 
-    private PersistedState captureSnapshot() {
-        stateLock.lock();
-        try {
-            PersistedState state = new PersistedState();
-            state.schemaVersion = SCHEMA_VERSION;
-            state.sourceUrl = sourceUrl;
-            state.finalUrl = finalUrl;
-            state.totalLength = totalLength;
-            state.chunkSize = chunkSize;
-            state.totalChunks = totalChunks;
-            state.completedBits = encodeBitSet(completedChunks, totalChunks);
-            state.etag = etag;
-            state.etagWeak = etagWeak;
-            state.lastModified = lastModified;
-            state.contentType = contentType;
-            state.supportsRange = supportsRange;
-            state.expectedChecksum = expectedChecksum;
-            state.updatedAtEpochMs = updatedAtEpochMs;
-            return state;
-        } finally {
-            stateLock.unlock();
-        }
+    private PersistedState captureSnapshotLocked() {
+        PersistedState state = new PersistedState();
+        state.schemaVersion = SCHEMA_VERSION;
+        state.sourceUrl = sourceUrl;
+        state.finalUrl = finalUrl;
+        state.totalLength = totalLength;
+        state.chunkSize = chunkSize;
+        state.totalChunks = totalChunks;
+        state.completedBits = encodeBitSet(completedChunks, totalChunks);
+        state.etag = etag;
+        state.etagWeak = etagWeak;
+        state.lastModified = lastModified;
+        state.contentType = contentType;
+        state.supportsRange = supportsRange;
+        state.expectedChecksum = expectedChecksum;
+        state.updatedAtEpochMs = updatedAtEpochMs;
+        return state;
     }
 
     static void moveWithWindowsRetry(Path source, Path target) throws IOException {

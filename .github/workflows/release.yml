@@ -23,7 +23,7 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             artifact_pattern: 'dist/DownloadStudio-*-windows-portable.zip*'
-          - os: macos-14
+          - os: macos-latest
             platform: macos-arm64
             artifact_pattern: 'dist/DownloadStudio-*-macos-*-portable.zip*'
           - os: ubuntu-latest
