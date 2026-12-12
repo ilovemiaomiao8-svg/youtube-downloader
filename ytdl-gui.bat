@@ -2,7 +2,7 @@
 setlocal EnableDelayedExpansion
 
 set "PROJECT_DIR=%~dp0"
-set "JAR_PATH=%PROJECT_DIR%target\youtube-downloader-1.1.0.jar"
+set "JAR_PATH=%PROJECT_DIR%target\youtube-downloader-1.2.0.jar"
 
 rem Resolve javaw.exe: 1) JAVA_HOME  2) PATH  3) common JDK 21 install locations
 set "JAVAW_EXE="

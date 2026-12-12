@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/Java-21+-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" />
   <img src="https://img.shields.io/badge/JavaFX%2021-AtlantaFX-3B82F6?style=for-the-badge" alt="JavaFX 21 + AtlantaFX" />
-  <img src="https://img.shields.io/badge/Version-1.1.0-FF1E4D?style=for-the-badge" alt="Version 1.1.0" />
+  <img src="https://img.shields.io/badge/Version-1.2.0-FF1E4D?style=for-the-badge" alt="Version 1.2.0" />
   <img src="https://img.shields.io/badge/Pure%20Java-1080p60%20MP4-06B6D4?style=for-the-badge" alt="Pure Java 1080p60 MP4" />
   <img src="https://img.shields.io/badge/i18n-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-10B981?style=for-the-badge" alt="Bilingual EN / ZH" />
 </p>
@@ -131,7 +131,7 @@ Built with **JavaFX 21 + AtlantaFX (`PrimerDark`)**, YTDL Studio automatically d
 mvn clean package
 ```
 
-This builds a self-contained executable JAR at `target/youtube-downloader-1.1.0.jar`.
+This builds a self-contained executable JAR at `target/youtube-downloader-1.2.0.jar`.
 
 ### 2. Launch the Desktop GUI (JavaFX + AtlantaFX)
 
@@ -140,7 +140,7 @@ This builds a self-contained executable JAR at `target/youtube-downloader-1.1.0.
 .\ytdl-gui.bat
 
 :: Or directly via java -jar (auto-detects OS language; override with -Dytdl.lang=en or -Dytdl.lang=zh)
-java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-downloader-1.1.0.jar --gui
+java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-downloader-1.2.0.jar --gui
 ```
 
 ### 3. Direct & Interactive CLI Mode

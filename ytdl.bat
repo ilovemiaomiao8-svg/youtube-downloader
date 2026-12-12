@@ -3,7 +3,7 @@ setlocal EnableDelayedExpansion
 chcp 65001 >nul
 
 set "PROJECT_DIR=%~dp0"
-set "JAR_PATH=%PROJECT_DIR%target\youtube-downloader-1.1.0.jar"
+set "JAR_PATH=%PROJECT_DIR%target\youtube-downloader-1.2.0.jar"
 
 set "JAVA_EXE="
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" (

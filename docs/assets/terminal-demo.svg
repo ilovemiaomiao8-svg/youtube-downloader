@@ -39,7 +39,7 @@
     <circle cx="48" cy="22" r="6.5" fill="#FFBD2E"/>
     <circle cx="70" cy="22" r="6.5" fill="#27C93F"/>
     <text x="550" y="27" text-anchor="middle" fill="#8B949E" font-family="'Cascadia Code', Consolas, Menlo, monospace" font-size="13" font-weight="600">
-      PowerShell — .\ytdl.bat  (YouTube CLI Video Downloader v1.1.0)
+      PowerShell — .\ytdl.bat  (YouTube CLI Video Downloader v1.2.0)
     </text>
 
     <!-- Outer border -->
