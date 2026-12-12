@@ -270,6 +270,30 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
                 percentLabel.setText("100%");
                 percentLabel.setForeground(Theme.ACCENT_CYAN);
                 break;
+            case TRANSFERRING_TO_NAS:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
+                statusDotLabel.setForeground(Theme.ACCENT_CYAN);
+                statusDotLabel.setText("写入 NAS 中");
+                progressBar.setState(frac >= 0 ? frac : 0.0, Theme.ACCENT_CYAN, Theme.ACCENT_GREEN);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.ACCENT_CYAN);
+                break;
+            case UPLOADING_TO_NAS:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_VIOLET));
+                statusDotLabel.setForeground(Theme.PILL_VIOLET_FG);
+                statusDotLabel.setText("上传 NAS 中");
+                progressBar.setState(frac >= 0 ? frac : 0.0, Theme.ACCENT_VIOLET, Theme.ACCENT_BLUE);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.PILL_VIOLET_FG);
+                break;
+            case STAGED_PENDING_NAS:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_AMBER));
+                statusDotLabel.setForeground(Theme.PILL_AMBER_FG);
+                statusDotLabel.setText("待写入 NAS");
+                progressBar.setState(Math.max(0.0, frac), Theme.ACCENT_AMBER, Theme.ACCENT_CYAN);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.PILL_AMBER_FG);
+                break;
             case PARSING:
                 statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
                 statusDotLabel.setForeground(Theme.ACCENT_CYAN);
@@ -328,16 +352,22 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
             sb.append("·  ").append(task.getStageLabel());
         }
 
-        long dl = task.getDownloadedBytes();
-        long total = task.getTotalBytes();
+        long dl = (status == DownloadTask.Status.TRANSFERRING_TO_NAS || status == DownloadTask.Status.UPLOADING_TO_NAS)
+                ? task.getNasTransferredBytes()
+                : task.getDownloadedBytes();
+        long total = (status == DownloadTask.Status.TRANSFERRING_TO_NAS || status == DownloadTask.Status.UPLOADING_TO_NAS)
+                ? task.getNasTotalBytes()
+                : task.getTotalBytes();
         if (total > 0) {
             sb.append("   ·   ").append(FormatUtils.formatBytes(dl)).append(" / ").append(FormatUtils.formatBytes(total));
         } else if (dl > 0) {
             sb.append("   ·   ").append(FormatUtils.formatBytes(dl));
         }
 
-        if (status == DownloadTask.Status.DOWNLOADING) {
-            if (task.isBtTask()) {
+        if (status == DownloadTask.Status.DOWNLOADING
+                || status == DownloadTask.Status.TRANSFERRING_TO_NAS
+                || status == DownloadTask.Status.UPLOADING_TO_NAS) {
+            if (status == DownloadTask.Status.DOWNLOADING && task.isBtTask()) {
                 sb.append("   ·   ↓ ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
                 sb.append("  ↑ ").append(FormatUtils.formatSpeed(task.getUploadSpeedBytesPerSec()));
                 sb.append("   ·   节点 ").append(task.getPeerCount())

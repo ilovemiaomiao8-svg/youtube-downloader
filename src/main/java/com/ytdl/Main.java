@@ -24,6 +24,10 @@ import com.ytdl.download.DownloadPausedException;
 import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.TokenBucketRateLimiter;
 import com.ytdl.gui.MainWindow;
+import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.staging.NasSequentialTransfer;
+import com.ytdl.nas.staging.NasStagingPipeline;
+import com.ytdl.nas.staging.StorageTargetClassifier;
 import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.HttpStatusException;
@@ -40,6 +44,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -190,6 +195,8 @@ public final class Main {
     }
 
     private static int runCliVideoDownload(String targetUrl, CliOptions options, DownloadService service) {
+        Path cliStagingDir = null;
+        boolean stagingComplete = false;
         try {
             VideoInfo info = service.fetchInfo(targetUrl);
             if (options.isListFormats()) {
@@ -197,13 +204,56 @@ public final class Main {
                 return 0;
             }
             FormatTablePrinter.printVideoSummary(System.out, info);
-            service.download(
+
+            NasConfig nasCfg = resolveCliNasConfig(options);
+            String rawOutput = options.getOutputPath();
+            boolean explicitFilePath = isExplicitFileTarget(rawOutput, options.isOutputPathExplicit());
+            Path nasTargetDir = resolveCliTargetDir(rawOutput, explicitFilePath);
+            StorageTargetClassifier classifier = new StorageTargetClassifier();
+            StorageTargetClassifier.Classification targetClass = classifier.classify(nasTargetDir.toString(), nasCfg);
+
+            if (!targetClass.requiresLocalStaging()) {
+                service.download(
+                        info,
+                        rawOutput,
+                        options.getFormatSpec(),
+                        options.getQuality(),
+                        options.isOverwrite()
+                );
+                return 0;
+            }
+
+            NasStagingPipeline pipeline = new NasStagingPipeline(classifier, new NasSequentialTransfer(), nasCfg.getMaxConcurrentNasTransfers());
+            String taskId = "cli-vid-" + UUID.randomUUID().toString().substring(0, 8);
+            cliStagingDir = nasCfg.resolveLocalStagingDir().resolve(taskId);
+            Files.createDirectories(cliStagingDir);
+            System.out.println("NAS Staging    : " + targetClass.getDetail());
+            System.out.println("Local Staging  : " + cliStagingDir.toAbsolutePath());
+
+            String stageOutputArg = explicitFilePath
+                    ? cliStagingDir.resolve(Paths.get(rawOutput).getFileName().toString()).toString()
+                    : cliStagingDir.toString();
+
+            File stagedFile = service.download(
                     info,
-                    options.getOutputPath(),
+                    stageOutputArg,
                     options.getFormatSpec(),
                     options.getQuality(),
-                    options.isOverwrite()
+                    true
             );
+            String finalName = explicitFilePath
+                    ? Paths.get(rawOutput).getFileName().toString()
+                    : stagedFile.getName();
+            ConflictPolicy conflictPolicy = options.isOverwrite()
+                    ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+
+            ProgressBar nasProgress = new ProgressBar(System.out);
+            NasSequentialTransfer.TransferResult transferred = transferCliPayloadToNas(
+                    pipeline, nasCfg, stagedFile.toPath(), nasTargetDir, finalName,
+                    taskId, cliStagingDir.resolve("transfer_manifest.json"),
+                    conflictPolicy, DownloadControl.NONE, nasProgress);
+            stagingComplete = true;
+            System.out.println("Saved to NAS   : " + transferred.getFinalPath().toAbsolutePath());
             return 0;
         } catch (IllegalArgumentException e) {
             System.err.println("Error: " + e.getMessage());
@@ -220,6 +270,10 @@ public final class Main {
                 e.printStackTrace(System.err);
             }
             return 1;
+        } finally {
+            if (stagingComplete && cliStagingDir != null) {
+                NasStagingPipeline.deleteRecursivelyQuietly(cliStagingDir);
+            }
         }
     }
 
@@ -281,28 +335,88 @@ public final class Main {
             }
 
             String rawOutput = options.getOutputPath();
-            File outputTarget = new File(rawOutput);
-            String rawOutputHint = options.isOutputPathExplicit()
-                    ? rawOutput
-                    : (rawOutput.endsWith("/") || rawOutput.endsWith("\\") ? rawOutput : rawOutput + File.separator);
-            DirectDownloadRequest request = DirectDownloadRequest.builder(url, outputTarget)
+            boolean explicitFilePath = isExplicitFileTarget(rawOutput, options.isOutputPathExplicit());
+            Path nasTargetDir = resolveCliTargetDir(rawOutput, explicitFilePath);
+            NasConfig nasCfg = resolveCliNasConfig(options);
+            StorageTargetClassifier classifier = new StorageTargetClassifier();
+            StorageTargetClassifier.Classification targetClass = classifier.classify(nasTargetDir.toString(), nasCfg);
+
+            if (!targetClass.requiresLocalStaging()) {
+                File outputTarget = new File(rawOutput);
+                String rawOutputHint = options.isOutputPathExplicit()
+                        ? rawOutput
+                        : (rawOutput.endsWith("/") || rawOutput.endsWith("\\") ? rawOutput : rawOutput + File.separator);
+                DirectDownloadRequest request = DirectDownloadRequest.builder(url, outputTarget)
+                        .metadata(meta)
+                        .headers(options.getCustomHeaders())
+                        .cookieFile(cookiePath)
+                        .resumable(options.isResume())
+                        .conflictPolicy(conflictPolicy)
+                        .expectedChecksum(options.getChecksum())
+                        .build();
+
+                DirectFileService.DirectDownloadResult result = directService.download(
+                        request, rawOutputHint, progressBar, control);
+                progressBar.finishLineIfActive();
+
+                if (result.isSkipped()) {
+                    System.out.println("Skipped (already exists): " + result.getOutputFile().getAbsolutePath());
+                } else {
+                    System.out.println("Download complete!" + (result.isResumed() ? " (resumed)" : ""));
+                    System.out.println("Saved to : " + result.getOutputFile().getAbsolutePath());
+                }
+                return 0;
+            }
+
+            NasStagingPipeline pipeline = new NasStagingPipeline(classifier, new NasSequentialTransfer(), nasCfg.getMaxConcurrentNasTransfers());
+            String taskId = "cli-dl-" + UUID.randomUUID().toString().substring(0, 8);
+            Path cliStagingDir = nasCfg.resolveLocalStagingDir().resolve(taskId);
+            Files.createDirectories(cliStagingDir);
+            System.out.println("NAS Staging    : " + targetClass.getDetail());
+            System.out.println("Local Staging  : " + cliStagingDir.toAbsolutePath());
+
+            if (meta.getContentLength() > 0L) {
+                pipeline.checkDualDiskSpace(cliStagingDir, meta.getContentLength(),
+                        nasTargetDir, meta.getContentLength(),
+                        msg -> System.out.println("[NAS Notice] " + msg));
+            }
+
+            File stageTarget = explicitFilePath
+                    ? cliStagingDir.resolve(Paths.get(rawOutput).getFileName().toString()).toFile()
+                    : cliStagingDir.toFile();
+            String stageOutputHint = explicitFilePath
+                    ? stageTarget.getAbsolutePath()
+                    : cliStagingDir.toAbsolutePath().toString() + File.separator;
+
+            DirectDownloadRequest stagedRequest = DirectDownloadRequest.builder(url, stageTarget)
                     .metadata(meta)
                     .headers(options.getCustomHeaders())
                     .cookieFile(cookiePath)
                     .resumable(options.isResume())
-                    .conflictPolicy(conflictPolicy)
+                    .conflictPolicy(ConflictPolicy.OVERWRITE)
                     .expectedChecksum(options.getChecksum())
                     .build();
 
-            DirectFileService.DirectDownloadResult result = directService.download(
-                    request, rawOutputHint, progressBar, control);
+            DirectFileService.DirectDownloadResult stagedResult = directService.download(
+                    stagedRequest, stageOutputHint, progressBar, control);
             progressBar.finishLineIfActive();
 
-            if (result.isSkipped()) {
-                System.out.println("Skipped (already exists): " + result.getOutputFile().getAbsolutePath());
+            String finalName = explicitFilePath
+                    ? Paths.get(rawOutput).getFileName().toString()
+                    : stagedResult.getOutputFile().getName();
+
+            NasSequentialTransfer.TransferResult nasResult = transferCliPayloadToNas(
+                    pipeline, nasCfg, stagedResult.getOutputFile().toPath(), nasTargetDir, finalName,
+                    taskId, cliStagingDir.resolve("transfer_manifest.json"),
+                    conflictPolicy, control, progressBar);
+            NasStagingPipeline.deleteRecursivelyQuietly(cliStagingDir);
+
+            if (nasResult.isSkipped()) {
+                System.out.println("Skipped on NAS (already exists): " + nasResult.getFinalPath().toAbsolutePath());
             } else {
-                System.out.println("Download complete!" + (result.isResumed() ? " (resumed)" : ""));
-                System.out.println("Saved to : " + result.getOutputFile().getAbsolutePath());
+                System.out.println("Download & NAS write complete!"
+                        + (nasResult.isResumed() ? " (NAS resumed)" : ""));
+                System.out.println("Saved to NAS : " + nasResult.getFinalPath().toAbsolutePath());
             }
             return 0;
         } catch (DownloadPausedException e) {
@@ -358,6 +472,80 @@ public final class Main {
         }
     }
 
+    static NasConfig resolveCliNasConfig(CliOptions options) {
+        NasConfig nas = new NasConfig();
+        if (options != null && options.getNasStagingDir() != null && !options.getNasStagingDir().trim().isEmpty()) {
+            nas.setLocalStagingDir(options.getNasStagingDir().trim());
+            nas.setStagingMode(NasConfig.StagingMode.ALWAYS);
+        } else {
+            nas.setStagingMode(NasConfig.StagingMode.AUTO);
+        }
+        nas.normalize();
+        return nas;
+    }
+
+    private static boolean isExplicitFileTarget(String rawOutput, boolean outputPathExplicit) {
+        if (!outputPathExplicit || rawOutput == null || rawOutput.trim().isEmpty()) {
+            return false;
+        }
+        String trimmed = rawOutput.trim();
+        if (trimmed.endsWith("/") || trimmed.endsWith("\\")) {
+            return false;
+        }
+        Path p = Paths.get(trimmed);
+        if (Files.isDirectory(p)) {
+            return false;
+        }
+        Path fileName = p.getFileName();
+        return fileName != null && fileName.toString().contains(".");
+    }
+
+    private static Path resolveCliTargetDir(String rawOutput, boolean explicitFilePath) {
+        Path p = Paths.get(rawOutput != null && !rawOutput.trim().isEmpty() ? rawOutput.trim() : ".");
+        if (explicitFilePath) {
+            Path parent = p.getParent();
+            return parent != null ? parent : Paths.get(".");
+        }
+        return p;
+    }
+
+    private static NasSequentialTransfer.TransferResult transferCliPayloadToNas(
+            NasStagingPipeline pipeline,
+            NasConfig nasCfg,
+            Path stagedPayload,
+            Path nasTargetDir,
+            String finalName,
+            String taskId,
+            Path manifestFile,
+            ConflictPolicy conflictPolicy,
+            DownloadControl control,
+            ProgressBar progressBar) throws IOException {
+        final String label = "NAS Write";
+        final boolean[] started = {false};
+        NasSequentialTransfer.TransferResult result = pipeline.deliverPayloadToNas(
+                stagedPayload,
+                nasTargetDir,
+                finalName,
+                taskId,
+                manifestFile,
+                conflictPolicy,
+                nasCfg,
+                control,
+                (transferredBytes, totalBytes, speedBps, etaSeconds) -> {
+                    if (!started[0]) {
+                        started[0] = true;
+                        progressBar.onStart(label, totalBytes);
+                    }
+                    progressBar.onProgress(label, transferredBytes, totalBytes);
+                });
+        if (started[0]) {
+            progressBar.onComplete(label, result.getBytesTransferred());
+        } else {
+            progressBar.finishLineIfActive();
+        }
+        return result;
+    }
+
     private static int runCliTorrentSearch(CliOptions options, ProxyConfig proxyConfig) {
         String query = options.getSearchQuery().trim();
         System.out.println("Searching torrents for \"" + query + "\" (" + proxyConfig.getSourceDescription() + ")...");
@@ -408,7 +596,24 @@ public final class Main {
             }
 
             File outDir = new File(options.getOutputPath());
+            NasConfig nasCfg = resolveCliNasConfig(options);
+            StorageTargetClassifier classifier = new StorageTargetClassifier();
+            StorageTargetClassifier.Classification targetClass = classifier.classify(outDir.getPath(), nasCfg);
+            boolean useStaging = targetClass.requiresLocalStaging();
+            Path cliStagingDir = null;
+            File effectiveOutDir = outDir;
+            String taskId = "cli-bt-" + UUID.randomUUID().toString().substring(0, 8);
+            if (useStaging) {
+                cliStagingDir = nasCfg.resolveLocalStagingDir().resolve(taskId);
+                Files.createDirectories(cliStagingDir);
+                effectiveOutDir = cliStagingDir.toFile();
+            }
+
             System.out.println("Output Dir     : " + outDir.getAbsolutePath());
+            if (useStaging) {
+                System.out.println("NAS Staging    : " + targetClass.getDetail());
+                System.out.println("Local Staging  : " + cliStagingDir.toAbsolutePath());
+            }
             System.out.println("Upload Cap     : "
                     + (btConfig.getMaxUploadRateKBps() > 0 ? btConfig.getMaxUploadRateKBps() + " KB/s" : "Unlimited")
                     + "  |  Upload Slots : " + btConfig.getMaxUploadSlots()
@@ -420,7 +625,7 @@ public final class Main {
                 File saved = btEngine.download(
                         targetInput,
                         meta,
-                        outDir,
+                        effectiveOutDir,
                         selectedFiles,
                         null,
                         service.getHttpHelper(),
@@ -429,8 +634,23 @@ public final class Main {
                 );
                 renderer.finishLineIfActive();
                 System.out.println();
-                System.out.println("BT Download complete!");
-                System.out.println("Saved to : " + saved.getAbsolutePath());
+                if (!useStaging) {
+                    System.out.println("BT Download complete!");
+                    System.out.println("Saved to : " + saved.getAbsolutePath());
+                    return 0;
+                }
+
+                NasStagingPipeline pipeline = new NasStagingPipeline(classifier, new NasSequentialTransfer(), nasCfg.getMaxConcurrentNasTransfers());
+                ProgressBar nasProgress = new ProgressBar(System.out);
+                ConflictPolicy conflictPolicy = options.isOverwrite()
+                        ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                NasSequentialTransfer.TransferResult nasResult = transferCliPayloadToNas(
+                        pipeline, nasCfg, saved.toPath(), outDir.toPath(), saved.getName(),
+                        taskId, cliStagingDir.resolve("transfer_manifest.json"),
+                        conflictPolicy, control, nasProgress);
+                NasStagingPipeline.deleteRecursivelyQuietly(cliStagingDir);
+                System.out.println("BT Download & NAS write complete!");
+                System.out.println("Saved to NAS : " + nasResult.getFinalPath().toAbsolutePath());
                 return 0;
             } catch (IOException e) {
                 renderer.finishLineIfActive();

@@ -140,6 +140,10 @@ public final class CliParser {
                 opts.setBtPort(parsePort(requireNextValue(args, ++i, arg)));
             } else if (arg.startsWith("--bt-port=")) {
                 opts.setBtPort(parsePort(arg.substring("--bt-port=".length())));
+            } else if ("--nas-staging".equals(arg)) {
+                opts.setNasStagingDir(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-staging=")) {
+                opts.setNasStagingDir(arg.substring("--nas-staging=".length()));
             } else if (arg.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option: " + arg + " (use --help for usage)");
             } else {
@@ -254,6 +258,9 @@ public final class CliParser {
                 + "  --bt-proxy <url>                 Dedicated BT proxy (default: direct; e.g. socks5://127.0.0.1:7897)\n"
                 + "  --bt-port <0-65535>              BT listen port (default: 6881; 0=random)\n"
                 + "  --no-dht                         Disable BitTorrent DHT\n"
+                + "\n"
+                + "NAS & Local Staging Options:\n"
+                + "  --nas-staging <dir>              Local fast staging dir before sequential copy to SMB/NAS\n"
                 + "\n"
                 + "General Options:\n"
                 + "  --verbose                        Enable verbose debug logging\n"

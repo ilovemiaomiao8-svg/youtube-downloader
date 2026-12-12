@@ -17,6 +17,10 @@ import com.ytdl.download.DownloadPausedException;
 import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.ProgressListener;
 import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.staging.NasSequentialTransfer;
+import com.ytdl.nas.staging.NasStagingPipeline;
+import com.ytdl.nas.staging.StorageTargetClassifier;
 import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.HttpStatusException;
@@ -32,9 +36,11 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,6 +52,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -70,6 +77,7 @@ public final class DownloadTaskManager {
     private final TaskStore taskStore;
     private final BtEngine btEngine;
     private final TokenBucketRateLimiter globalDirectRateLimiter;
+    private final NasStagingPipeline nasStagingPipeline;
     private final ConcurrentHashMap<String, Semaphore> hostSemaphores = new ConcurrentHashMap<String, Semaphore>();
     private final CopyOnWriteArrayList<DownloadTask> tasks = new CopyOnWriteArrayList<DownloadTask>();
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<String, Future<?>>();
@@ -80,14 +88,46 @@ public final class DownloadTaskManager {
     private volatile boolean snailModeEnabled;
 
     public DownloadTaskManager(GuiConfig config, TaskStore taskStore) {
+        this(config, taskStore, new NasStagingPipeline(
+                new StorageTargetClassifier(),
+                new NasSequentialTransfer(),
+                config.getNas().getMaxConcurrentNasTransfers()));
+    }
+
+    DownloadTaskManager(GuiConfig config, TaskStore taskStore, NasStagingPipeline nasStagingPipeline) {
         this.config = config;
         this.taskStore = taskStore != null ? taskStore : new TaskStore();
         this.btEngine = new BtEngine(config.getBt());
         this.globalDirectRateLimiter = new TokenBucketRateLimiter(config.getDirectMaxDownBytesPerSec());
+        this.nasStagingPipeline = nasStagingPipeline != null ? nasStagingPipeline : new NasStagingPipeline();
         this.currentPoolSize = config.getMaxConcurrentTasks();
         this.workerPool = createPool(currentPoolSize);
         List<DownloadTask> restored = this.taskStore.loadTasks();
         this.tasks.addAll(restored);
+        scheduleOrphanStagingCleanup();
+    }
+
+    private void scheduleOrphanStagingCleanup() {
+        Set<String> activeIds = new HashSet<String>();
+        for (DownloadTask t : tasks) {
+            if (t.getId() != null) {
+                activeIds.add(t.getId().replaceAll("[^a-zA-Z0-9_-]", "_"));
+            }
+        }
+        Path stagingRoot = config.getNas().resolveLocalStagingDir();
+        Thread gc = new Thread(() -> {
+            int cleaned = NasStagingPipeline.cleanupOrphanStagingDirs(
+                    stagingRoot, activeIds, NasStagingPipeline.DEFAULT_ORPHAN_MAX_AGE_MS);
+            if (cleaned > 0) {
+                fireLog("已清理 " + cleaned + " 个过期孤儿暂存目录");
+            }
+        }, "ytdl-staging-gc");
+        gc.setDaemon(true);
+        gc.start();
+    }
+
+    public NasStagingPipeline getNasStagingPipeline() {
+        return nasStagingPipeline;
     }
 
     private static ExecutorService createPool(int maxConcurrent) {
@@ -117,6 +157,7 @@ public final class DownloadTaskManager {
         config.save();
         btEngine.applyConfig(config.getBt());
         globalDirectRateLimiter.setRateBytesPerSec(computeEffectiveDirectRateLimit());
+        nasStagingPipeline.updateMaxConcurrentTransfers(config.getNas().getMaxConcurrentNasTransfers());
         int desired = config.getMaxConcurrentTasks();
         if (desired != currentPoolSize) {
             ExecutorService oldPool = workerPool;
@@ -340,8 +381,12 @@ public final class DownloadTaskManager {
         DirectFileService directService = createDirectService();
         Path cookiePath = resolveCookiePath();
         DirectFileMetadata meta;
-        File targetFile = (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty())
-                ? new File(task.getTargetFilePath())
+        String candidatePath = (task.isNasStaged()
+                && task.getStagingPayloadPath() != null && !task.getStagingPayloadPath().trim().isEmpty())
+                ? task.getStagingPayloadPath()
+                : task.getTargetFilePath();
+        File targetFile = (candidatePath != null && !candidatePath.trim().isEmpty())
+                ? new File(candidatePath)
                 : null;
         File partFile = targetFile != null ? new File(targetFile.getAbsolutePath() + ".part") : null;
         if (partFile != null && partFile.isFile()) {
@@ -473,7 +518,8 @@ public final class DownloadTaskManager {
 
     public void resumeAll() {
         for (DownloadTask task : tasks) {
-            if (task.getStatus() == DownloadTask.Status.PAUSED) {
+            if (task.getStatus() == DownloadTask.Status.PAUSED
+                    || task.getStatus() == DownloadTask.Status.STAGED_PENDING_NAS) {
                 resumeTask(task);
             }
         }
@@ -489,6 +535,12 @@ public final class DownloadTaskManager {
             future.cancel(true);
         }
         tasks.remove(task);
+        if (task.getStagingDir() != null && !task.getStagingDir().trim().isEmpty()) {
+            NasStagingPipeline.deleteRecursivelyQuietly(Paths.get(task.getStagingDir()));
+        }
+        if (task.isNasStaged() && task.getOutputDir() != null && !task.getOutputDir().trim().isEmpty()) {
+            NasStagingPipeline.cleanupNasTempArtifacts(Paths.get(task.getOutputDir()), task.getId());
+        }
         if (task.isBtTask()) {
             BtEngine.cleanupStateDir(BtEngine.getTaskStateDir(task.getId()));
             if (deletePartialFiles && task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
@@ -582,6 +634,27 @@ public final class DownloadTaskManager {
                 return;
             }
 
+            // Stage 2 fast-path: local download/mux already finished in a previous run -> skip re-download!
+            if (canResumeDirectlyToNasTransfer(task)) {
+                Path stagingDir = resolveExistingStagingDir(task);
+                Path payloadPath = Paths.get(task.getStagingPayloadPath());
+                ConflictPolicy policy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
+                        task, stagingDir, payloadPath, payloadPath.getFileName().toString(), policy, control);
+                completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
+
+            StorageTargetClassifier.Classification targetClass =
+                    nasStagingPipeline.classify(task.getOutputDir(), config.getNas());
+            boolean useStaging = targetClass.requiresLocalStaging();
+            Path stagingDir = null;
+            if (useStaging) {
+                stagingDir = resolveOrCreateStagingDir(task);
+                task.setNasStaged(true);
+                fireLog("检测到 NAS/网络目标 (" + targetClass.getDetail() + ")，启用本地暂存: " + stagingDir);
+            }
+
             DownloadService service = createService();
 
             // 1. Fetch or refresh video metadata (ensures fresh CDN URLs when resuming!)
@@ -610,16 +683,6 @@ public final class DownloadTaskManager {
                     info, task.getFormatSpec(), task.getQuality(), service.isFfmpegAvailable());
             task.setFormatSummary(plan.getNote());
 
-            File targetFile;
-            if (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
-                targetFile = new File(task.getTargetFilePath());
-            } else {
-                targetFile = DownloadService.resolveOutputFile(
-                        info, task.getOutputDir(), plan.getOutputExtension(), config.isOverwrite());
-                task.setTargetFilePath(targetFile.getAbsolutePath());
-                persistTasks();
-            }
-
             long plannedVideoLen = plan.getPrimaryStream().getContentLength();
             long plannedAudioLen = plan.isMuxed() ? plan.getAudioStream().getContentLength() : 0L;
             long combinedTotal = (plannedVideoLen > 0 && (!plan.isMuxed() || plannedAudioLen > 0))
@@ -627,6 +690,31 @@ public final class DownloadTaskManager {
                     : -1L;
             if (combinedTotal > 0) {
                 task.setTotalBytes(combinedTotal);
+                if (useStaging) {
+                    long localPeak = plan.isMuxed() ? (long) Math.ceil(combinedTotal * 2.05) : combinedTotal;
+                    nasStagingPipeline.checkDualDiskSpace(
+                            stagingDir, localPeak, Paths.get(task.getOutputDir()), combinedTotal, this::fireLog);
+                }
+            }
+
+            String activeDownloadDir = useStaging ? stagingDir.toString() : task.getOutputDir();
+            File targetFile;
+            if (useStaging) {
+                if (task.getStagingPayloadPath() != null && !task.getStagingPayloadPath().trim().isEmpty()) {
+                    targetFile = new File(task.getStagingPayloadPath());
+                } else {
+                    targetFile = DownloadService.resolveOutputFile(
+                            info, activeDownloadDir, plan.getOutputExtension(), true);
+                    task.setStagingPayloadPath(targetFile.getAbsolutePath());
+                    persistTasks();
+                }
+            } else if (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
+                targetFile = new File(task.getTargetFilePath());
+            } else {
+                targetFile = DownloadService.resolveOutputFile(
+                        info, task.getOutputDir(), plan.getOutputExtension(), config.isOverwrite());
+                task.setTargetFilePath(targetFile.getAbsolutePath());
+                persistTasks();
             }
 
             task.setStatus(DownloadTask.Status.DOWNLOADING);
@@ -649,14 +737,22 @@ public final class DownloadTaskManager {
             File completed = service.downloadResumable(
                     info,
                     targetFile,
-                    task.getOutputDir(),
+                    activeDownloadDir,
                     task.getFormatSpec(),
                     task.getQuality(),
-                    config.isOverwrite(),
+                    useStaging || config.isOverwrite(),
                     progressListener,
                     control,
                     stageCallback
             );
+
+            if (useStaging) {
+                ConflictPolicy policy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
+                        task, stagingDir, completed.toPath(), completed.getName(), policy, control);
+                completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
 
             long finalSize = completed.length();
             task.setTargetFilePath(completed.getAbsolutePath());
@@ -672,7 +768,9 @@ public final class DownloadTaskManager {
             fireLog("下载完成: " + completed.getAbsolutePath());
 
         } catch (DownloadPausedException e) {
-            markPaused(task);
+            if (task.getStatus() != DownloadTask.Status.STAGED_PENDING_NAS) {
+                markPaused(task);
+            }
         } catch (DownloadCancelledException e) {
             fireLog("任务已取消: " + task.getTitle());
         } catch (Exception e) {
@@ -711,13 +809,39 @@ public final class DownloadTaskManager {
                 return;
             }
 
+            // Stage 2 fast-path: local BT download finished earlier, only NAS delivery pending
+            if (canResumeDirectlyToNasTransfer(task)) {
+                Path stagingDir = resolveExistingStagingDir(task);
+                Path payloadPath = Paths.get(task.getStagingPayloadPath());
+                ConflictPolicy policy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
+                        task, stagingDir, payloadPath, payloadPath.getFileName().toString(), policy, control);
+                BtEngine.cleanupStateDir(BtEngine.getTaskStateDir(task.getId()));
+                completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
+
+            StorageTargetClassifier.Classification targetClass =
+                    nasStagingPipeline.classify(task.getOutputDir(), config.getNas());
+            boolean useStaging = targetClass.requiresLocalStaging();
+            Path stagingDir = null;
+            if (useStaging) {
+                stagingDir = resolveOrCreateStagingDir(task);
+                task.setNasStaged(true);
+                fireLog("检测到 BT 目标为 NAS/网络盘 (" + targetClass.getDetail()
+                        + ")，启用本地高速暂存（杜绝 SMB mmap 崩溃）: " + stagingDir);
+            }
+
             task.setStatus(DownloadTask.Status.PARSING);
             task.setStageLabel("连接 DHT / Tracker 获取种子信息...");
             fireTaskUpdated(task);
             fireLog("启动 BT 任务 [" + task.getTitle() + "] · " + btEngine.getEffectiveNetworkSummary());
 
             DownloadService service = createService();
-            File outputDir = new File(task.getOutputDir());
+            File outputDir = useStaging ? stagingDir.resolve("payload").toFile() : new File(task.getOutputDir());
+            if (useStaging) {
+                Files.createDirectories(outputDir.toPath());
+            }
             File stateDir = BtEngine.getTaskStateDir(task.getId());
             Set<Integer> selectedFiles = null;
             if (task.getBtSelectedFiles() != null && !task.getBtSelectedFiles().trim().isEmpty()) {
@@ -725,6 +849,14 @@ public final class DownloadTaskManager {
             }
 
             final boolean[] seededFlag = {false};
+            final boolean[] asyncNasCopyStarted = {false};
+            final AtomicReference<Thread> asyncNasCopyThread = new AtomicReference<Thread>();
+            final AtomicReference<NasSequentialTransfer.TransferResult> asyncNasCopyResult =
+                    new AtomicReference<NasSequentialTransfer.TransferResult>();
+            final AtomicReference<Throwable> asyncNasCopyError = new AtomicReference<Throwable>();
+            final Path finalStagingDir = stagingDir;
+            final boolean finalUseStaging = useStaging;
+
             File completedPath = btEngine.download(
                     task.getUrl(),
                     task.getCachedTorrentMetadata(),
@@ -735,8 +867,10 @@ public final class DownloadTaskManager {
                     progress -> {
                         if (progress.getName() != null && !progress.getName().isEmpty()) {
                             task.setTitle(progress.getName());
-                            if (task.getTargetFilePath() == null || task.getTargetFilePath().trim().isEmpty()) {
+                            if (!finalUseStaging && (task.getTargetFilePath() == null || task.getTargetFilePath().trim().isEmpty())) {
                                 task.setTargetFilePath(new File(outputDir, progress.getName()).getAbsolutePath());
+                            } else if (finalUseStaging) {
+                                task.setStagingPayloadPath(new File(outputDir, progress.getName()).getAbsolutePath());
                             }
                         }
                         if (progress.getInfoHashHex() != null && !progress.getInfoHashHex().isEmpty()) {
@@ -774,7 +908,48 @@ public final class DownloadTaskManager {
                             case SEEDING:
                                 seededFlag[0] = true;
                                 task.setStatus(DownloadTask.Status.SEEDING);
-                                task.setStageLabel(String.format(Locale.US, "限速做种中 · 分享率 %.2f", progress.getShareRatio()));
+                                if (finalUseStaging && !asyncNasCopyStarted[0]
+                                        && task.getStagingPayloadPath() != null
+                                        && Files.exists(Paths.get(task.getStagingPayloadPath()))) {
+                                    asyncNasCopyStarted[0] = true;
+                                    task.setDownloadPhaseCompleted(true);
+                                    task.setBtCopyWhileSeeding(true);
+                                    Path payloadForCopy = Paths.get(task.getStagingPayloadPath());
+                                    Thread copyThread = new Thread(() -> {
+                                        try {
+                                            ConflictPolicy pol = config.isOverwrite()
+                                                    ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                                            Path manifest = finalStagingDir.resolve("transfer_manifest.json");
+                                            NasSequentialTransfer.TransferResult r = nasStagingPipeline.deliverPayloadToNas(
+                                                    payloadForCopy,
+                                                    Paths.get(task.getOutputDir()),
+                                                    payloadForCopy.getFileName().toString(),
+                                                    task.getId(),
+                                                    manifest,
+                                                    pol,
+                                                    config.getNas(),
+                                                    DownloadControl.NONE,
+                                                    null);
+                                            asyncNasCopyResult.set(r);
+                                            task.setNasFinalTargetPath(r.getFinalPath().toAbsolutePath().toString());
+                                            task.setTargetFilePath(r.getFinalPath().toAbsolutePath().toString());
+                                            task.setNasTransferCompleted(true);
+                                            persistTasks();
+                                            fireLog("BT 做种期间已同步交付至 NAS: " + r.getFinalPath());
+                                        } catch (Throwable ex) {
+                                            asyncNasCopyError.set(ex);
+                                            fireLog("BT 做种期间同步 NAS 失败（停种后将重试）: " + ex.getMessage());
+                                        }
+                                    }, "ytdl-bt-nas-copy-" + task.getId());
+                                    copyThread.setDaemon(true);
+                                    asyncNasCopyThread.set(copyThread);
+                                    copyThread.start();
+                                }
+                                String nasSuffix = (finalUseStaging && task.isNasTransferCompleted())
+                                        ? " · 已交付 NAS"
+                                        : (finalUseStaging ? " · 后台同步 NAS 中" : "");
+                                task.setStageLabel(String.format(Locale.US, "限速做种中 · 分享率 %.2f%s",
+                                        progress.getShareRatio(), nasSuffix));
                                 break;
                             case DOWNLOADING:
                             default:
@@ -792,6 +967,12 @@ public final class DownloadTaskManager {
                     control
             );
             reachedSeeding = seededFlag[0];
+
+            if (useStaging) {
+                waitAndFinalizeStagedBtDelivery(task, stagingDir, completedPath,
+                        asyncNasCopyThread.get(), asyncNasCopyResult.get(), control, reachedSeeding, stateDir);
+                return;
+            }
 
             task.setTargetFilePath(completedPath.getAbsolutePath());
             if (task.getTotalBytes() > 0) {
@@ -816,17 +997,37 @@ public final class DownloadTaskManager {
             fireLog("BT 下载完成: " + completedPath.getAbsolutePath());
 
         } catch (DownloadPausedException e) {
+            if (task.getStatus() == DownloadTask.Status.STAGED_PENDING_NAS) {
+                return;
+            }
             if (task.getStatus() == DownloadTask.Status.SEEDING) {
-                // User stopped seeding after download was already 100% finished
-                task.setStatus(DownloadTask.Status.COMPLETED);
-                task.setSpeedBytesPerSec(0);
-                task.setUploadSpeedBytesPerSec(0);
-                task.setEtaSeconds(0);
-                task.setStageLabel(String.format(Locale.US, "下载完成（已停止做种 · 分享率 %.2f）", task.getShareRatio()));
-                BtEngine.cleanupStateDir(BtEngine.getTaskStateDir(task.getId()));
-                persistTasks();
-                fireTaskUpdated(task);
-                fireLog("已停止做种并标记完成: " + task.getTitle());
+                if (task.isNasStaged() && !task.isNasTransferCompleted()) {
+                    // Download finished 100%, user stopped seeding before async NAS copy completed
+                    task.setDownloadPhaseCompleted(true);
+                    task.setStatus(DownloadTask.Status.STAGED_PENDING_NAS);
+                    task.setSpeedBytesPerSec(0);
+                    task.setUploadSpeedBytesPerSec(0);
+                    task.setEtaSeconds(-1);
+                    task.setStageLabel("已停止做种 · 本地文件待写入 NAS（点击继续完成交付）");
+                    BtEngine.cleanupStateDir(BtEngine.getTaskStateDir(task.getId()));
+                    persistTasks();
+                    fireTaskUpdated(task);
+                    fireLog("已停止做种，等待写入 NAS: " + task.getTitle());
+                } else {
+                    // User stopped seeding after download (and NAS delivery if staged) was already 100% finished
+                    task.setStatus(DownloadTask.Status.COMPLETED);
+                    task.setSpeedBytesPerSec(0);
+                    task.setUploadSpeedBytesPerSec(0);
+                    task.setEtaSeconds(0);
+                    task.setStageLabel(String.format(Locale.US, "下载完成（已停止做种 · 分享率 %.2f）", task.getShareRatio()));
+                    BtEngine.cleanupStateDir(BtEngine.getTaskStateDir(task.getId()));
+                    if (task.isNasStaged() && task.getStagingDir() != null) {
+                        NasStagingPipeline.deleteRecursivelyQuietly(Paths.get(task.getStagingDir()));
+                    }
+                    persistTasks();
+                    fireTaskUpdated(task);
+                    fireLog("已停止做种并标记完成: " + task.getTitle());
+                }
             } else {
                 markPaused(task);
             }
@@ -868,6 +1069,30 @@ public final class DownloadTaskManager {
                 return;
             }
 
+            // Stage 2 fast-path: local download + checksum already finished -> deliver directly to NAS (0 HTTP calls!)
+            if (canResumeDirectlyToNasTransfer(task)) {
+                Path stagingDir = resolveExistingStagingDir(task);
+                Path payloadPath = Paths.get(task.getStagingPayloadPath());
+                String desiredFinalName = (task.getPreferredFilename() != null && !task.getPreferredFilename().trim().isEmpty())
+                        ? task.getPreferredFilename().trim()
+                        : payloadPath.getFileName().toString();
+                ConflictPolicy policy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
+                        task, stagingDir, payloadPath, desiredFinalName, policy, control);
+                completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
+
+            StorageTargetClassifier.Classification targetClass =
+                    nasStagingPipeline.classify(task.getOutputDir(), config.getNas());
+            boolean useStaging = targetClass.requiresLocalStaging();
+            Path stagingDir = null;
+            if (useStaging) {
+                stagingDir = resolveOrCreateStagingDir(task);
+                task.setNasStaged(true);
+                fireLog("检测到直链目标为 NAS/网络盘 (" + targetClass.getDetail() + ")，启用本地暂存: " + stagingDir);
+            }
+
             String host = extractHost(task.getFinalUrl() != null ? task.getFinalUrl() : task.getUrl());
             if (host != null && !host.isEmpty()) {
                 hostPermit = hostSemaphores.computeIfAbsent(host, k -> new Semaphore(MAX_DIRECT_TASKS_PER_HOST, true));
@@ -905,9 +1130,29 @@ public final class DownloadTaskManager {
                 return;
             }
 
+            if (useStaging && meta.isKnownLength()) {
+                nasStagingPipeline.checkDualDiskSpace(
+                        stagingDir, meta.getContentLength(),
+                        Paths.get(task.getOutputDir()), meta.getContentLength(), this::fireLog);
+            }
+
             // 2. Lock deterministic target file path so pause/resume always hits the same file
             File targetFile;
-            if (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
+            if (useStaging) {
+                if (task.getStagingPayloadPath() != null && !task.getStagingPayloadPath().trim().isEmpty()) {
+                    targetFile = new File(task.getStagingPayloadPath());
+                } else {
+                    String desiredName = task.getPreferredFilename() != null
+                            ? task.getPreferredFilename()
+                            : meta.getSuggestedFilename();
+                    DirectFileService.ResolvedTarget resolved = directService.resolveTargetInDirectory(
+                            stagingDir, desiredName, meta, ConflictPolicy.OVERWRITE);
+                    targetFile = resolved.getTargetFile();
+                    task.setStagingPayloadPath(targetFile.getAbsolutePath());
+                    task.setTitle(targetFile.getName());
+                    persistTasks();
+                }
+            } else if (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
                 targetFile = new File(task.getTargetFilePath());
             } else {
                 ConflictPolicy initialPolicy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
@@ -933,7 +1178,7 @@ public final class DownloadTaskManager {
             UnifiedTaskProgressListener progressListener = new UnifiedTaskProgressListener(
                     task, false, meta.isKnownLength() ? meta.getContentLength() : -1L, 0L);
 
-            ConflictPolicy downloadPolicy = config.isOverwrite()
+            ConflictPolicy downloadPolicy = (useStaging || config.isOverwrite())
                     ? ConflictPolicy.OVERWRITE
                     : ConflictPolicy.RESUME_IF_MATCH;
 
@@ -950,6 +1195,23 @@ public final class DownloadTaskManager {
 
             DirectFileService.DirectDownloadResult result = directService.download(request, progressListener, control);
             File completed = result.getOutputFile();
+
+            if (useStaging) {
+                // Release HTTP host permit before queuing for NAS disk transfer
+                if (permitAcquired && hostPermit != null) {
+                    hostPermit.release();
+                    permitAcquired = false;
+                }
+                String desiredFinalName = (task.getPreferredFilename() != null && !task.getPreferredFilename().trim().isEmpty())
+                        ? task.getPreferredFilename().trim()
+                        : completed.getName();
+                ConflictPolicy nasPolicy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
+                        task, stagingDir, completed.toPath(), desiredFinalName, nasPolicy, control);
+                completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
+
             long finalSize = completed.isFile() ? completed.length() : result.getBytesDownloaded();
 
             task.setTargetFilePath(completed.getAbsolutePath());
@@ -991,7 +1253,9 @@ public final class DownloadTaskManager {
             fireTaskUpdated(task);
             fireLog("直链任务 HTTP 错误 [" + task.getTitle() + "]: " + msg);
         } catch (DownloadPausedException e) {
-            markPaused(task);
+            if (task.getStatus() != DownloadTask.Status.STAGED_PENDING_NAS) {
+                markPaused(task);
+            }
         } catch (DownloadCancelledException e) {
             fireLog("直链任务已取消: " + task.getTitle());
         } catch (ChecksumMismatchException e) {
@@ -1114,6 +1378,171 @@ public final class DownloadTaskManager {
         } catch (Exception ignored) {
         }
         return url;
+    }
+
+    private boolean canResumeDirectlyToNasTransfer(DownloadTask task) {
+        if (!task.isNasStaged() || !task.isDownloadPhaseCompleted()) {
+            return false;
+        }
+        String staged = task.getStagingPayloadPath();
+        return staged != null && !staged.trim().isEmpty() && Files.exists(Paths.get(staged));
+    }
+
+    private Path resolveOrCreateStagingDir(DownloadTask task) throws IOException {
+        Path dir = resolveExistingStagingDir(task);
+        Files.createDirectories(dir);
+        task.setStagingDir(dir.toString());
+        return dir;
+    }
+
+    private Path resolveExistingStagingDir(DownloadTask task) {
+        if (task.getStagingDir() != null && !task.getStagingDir().trim().isEmpty()) {
+            return Paths.get(task.getStagingDir()).toAbsolutePath().normalize();
+        }
+        return nasStagingPipeline.resolveTaskStagingDir(config.getNas(), task.getId());
+    }
+
+    private NasSequentialTransfer.TransferResult deliverStagedPayloadToNas(
+            DownloadTask task,
+            Path stagingDir,
+            Path stagedPayload,
+            String finalName,
+            ConflictPolicy policy,
+            DownloadControl control) throws IOException {
+        long payloadSize = computePayloadSize(stagedPayload);
+        task.setDownloadPhaseCompleted(true);
+        task.setStagingDir(stagingDir.toString());
+        task.setStagingPayloadPath(stagedPayload.toAbsolutePath().toString());
+        task.setStagedPayloadBytes(payloadSize);
+        task.setDownloadedBytes(payloadSize);
+        task.setTotalBytes(payloadSize);
+        task.setNasTotalBytes(payloadSize);
+        task.setStatus(DownloadTask.Status.TRANSFERRING_TO_NAS);
+        task.setStageLabel("正在顺序写入 NAS (" + task.getOutputDir() + ")");
+        persistTasks();
+        fireTaskUpdated(task);
+        fireLog("开始顺序写入 NAS [" + task.getTitle() + "] -> " + task.getOutputDir());
+
+        Path manifestFile = stagingDir.resolve("transfer_manifest.json");
+        try {
+            NasSequentialTransfer.TransferResult res = nasStagingPipeline.deliverPayloadToNas(
+                    stagedPayload,
+                    Paths.get(task.getOutputDir()),
+                    finalName,
+                    task.getId(),
+                    manifestFile,
+                    policy,
+                    config.getNas(),
+                    control,
+                    (transferred, total, speed, eta) -> {
+                        task.setNasTransferredBytes(transferred);
+                        task.setNasTotalBytes(total);
+                        task.setSpeedBytesPerSec(speed);
+                        task.setEtaSeconds(eta);
+                        fireTaskUpdated(task);
+                    });
+            task.setNasFinalTargetPath(res.getFinalPath().toAbsolutePath().toString());
+            task.setNasTransferredBytes(res.getBytesTransferred());
+            task.setNasTransferCompleted(true);
+            return res;
+        } catch (DownloadPausedException e) {
+            task.setStatus(DownloadTask.Status.STAGED_PENDING_NAS);
+            task.setSpeedBytesPerSec(0);
+            task.setUploadSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            task.setStageLabel("本地已完成，点击继续写入 NAS（无需重下）");
+            persistTasks();
+            fireTaskUpdated(task);
+            throw e;
+        }
+    }
+
+    private void completeStagedTaskAndCleanup(DownloadTask task,
+                                              Path stagingDir,
+                                              File finalNasFile,
+                                              long finalSize) {
+        task.setTargetFilePath(finalNasFile.getAbsolutePath());
+        task.setNasFinalTargetPath(finalNasFile.getAbsolutePath());
+        if (finalNasFile.isFile()) {
+            task.setTitle(finalNasFile.getName());
+        }
+        task.setDownloadedBytes(finalSize);
+        task.setTotalBytes(finalSize);
+        task.setNasTransferredBytes(finalSize);
+        task.setNasTotalBytes(finalSize);
+        task.setNasTransferCompleted(true);
+        task.setSpeedBytesPerSec(0);
+        task.setUploadSpeedBytesPerSec(0);
+        task.setEtaSeconds(0);
+        task.setErrorMessage(null);
+        task.setAuthExpired(false);
+        task.setStatus(DownloadTask.Status.COMPLETED);
+        task.setStageLabel("已安全写入 NAS (" + FormatUtils.formatBytes(finalSize) + ")");
+        persistTasks();
+        // Cleanup rule: ONLY delete local staging AFTER COMPLETED is safely persisted
+        NasStagingPipeline.deleteRecursivelyQuietly(stagingDir);
+        fireTaskUpdated(task);
+        fireLog("已安全写入 NAS 并清理本地暂存: " + finalNasFile.getAbsolutePath());
+    }
+
+    private void waitAndFinalizeStagedBtDelivery(DownloadTask task,
+                                                 Path stagingDir,
+                                                 File completedPath,
+                                                 Thread asyncCopyThread,
+                                                 NasSequentialTransfer.TransferResult asyncResult,
+                                                 DownloadControl control,
+                                                 boolean reachedSeeding,
+                                                 File stateDir) throws IOException {
+        if (asyncCopyThread != null) {
+            try {
+                asyncCopyThread.join();
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        NasSequentialTransfer.TransferResult finalResult = asyncResult;
+        if (finalResult == null && !task.isNasTransferCompleted()) {
+            ConflictPolicy policy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+            finalResult = deliverStagedPayloadToNas(
+                    task, stagingDir, completedPath.toPath(), completedPath.getName(), policy, control);
+        }
+        File finalTarget = finalResult != null
+                ? finalResult.getFinalPath().toFile()
+                : new File(task.getNasFinalTargetPath() != null ? task.getNasFinalTargetPath() : completedPath.getAbsolutePath());
+        long finalSize = finalResult != null
+                ? finalResult.getBytesTransferred()
+                : (task.getTotalBytes() > 0 ? task.getTotalBytes() : computePayloadSize(completedPath.toPath()));
+
+        BtEngine.cleanupStateDir(stateDir);
+        completeStagedTaskAndCleanup(task, stagingDir, finalTarget, finalSize);
+        if (reachedSeeding) {
+            task.setStageLabel(String.format(Locale.US, "已写入 NAS · 分享率 %.2f", task.getShareRatio()));
+            persistTasks();
+            fireTaskUpdated(task);
+        }
+    }
+
+    private static long computePayloadSize(Path path) {
+        if (path == null || !Files.exists(path)) {
+            return 0L;
+        }
+        try {
+            if (Files.isRegularFile(path)) {
+                return Files.size(path);
+            }
+            long[] sum = {0L};
+            try (java.util.stream.Stream<Path> walk = Files.walk(path)) {
+                walk.filter(Files::isRegularFile).forEach(p -> {
+                    try {
+                        sum[0] += Files.size(p);
+                    } catch (IOException ignored) {
+                    }
+                });
+            }
+            return sum[0];
+        } catch (IOException ignored) {
+            return 0L;
+        }
     }
 
     private void markDirectAuthExpired(DownloadTask task, int statusCode, String message) {

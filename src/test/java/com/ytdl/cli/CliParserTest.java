@@ -118,4 +118,19 @@ public class CliParserTest {
     public void testRejectInvalidChecksumFormat() {
         CliParser.parse(new String[]{"--checksum", "sha256:nothex", "https://example.com/a.bin"});
     }
+
+    @Test
+    public void testParseNasStagingFlag() {
+        CliOptions spaceForm = CliParser.parse(new String[]{
+                "https://example.com/movie.mkv",
+                "--nas-staging", "D:\\FastStaging"
+        });
+        assertEquals("D:\\FastStaging", spaceForm.getNasStagingDir());
+
+        CliOptions eqForm = CliParser.parse(new String[]{
+                "https://example.com/movie.mkv",
+                "--nas-staging=E:/nvme_stage"
+        });
+        assertEquals("E:/nvme_stage", eqForm.getNasStagingDir());
+    }
 }

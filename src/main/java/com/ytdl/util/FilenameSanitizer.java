@@ -4,8 +4,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -19,6 +22,8 @@ public final class FilenameSanitizer {
     private static final int MAX_LENGTH = 120;
     public static final int DEFAULT_MAX_FILENAME_LENGTH = 180;
     public static final int MAX_UTF8_COMPONENT_BYTES = 255;
+    /** Synology encrypted shared folder (eCryptfs) filename hard limit in UTF-8 bytes. */
+    public static final int MAX_SYNOLOGY_ECRYPTFS_BYTES = 143;
     public static final int WINDOWS_MAX_PATH_BUDGET = 259;
     /** Reserve space for ".part.meta.tmp" (14 chars) appended to the final filename. */
     public static final int TEMP_SUFFIX_RESERVE = 14;
@@ -80,6 +85,20 @@ public final class FilenameSanitizer {
                                                      Path downloadDir,
                                                      String fallback,
                                                      boolean enforceWindowsPathBudget) {
+        return sanitizePreservingExtension(rawFilename, downloadDir, fallback,
+                enforceWindowsPathBudget, MAX_UTF8_COMPONENT_BYTES);
+    }
+
+    /**
+     * Sanitizes a remote filename with explicit control over Windows MAX_PATH budgeting and
+     * maximum UTF-8 component byte length (e.g. 255 for ext4/Btrfs or 143 for Synology eCryptfs).
+     */
+    public static String sanitizePreservingExtension(String rawFilename,
+                                                     Path downloadDir,
+                                                     String fallback,
+                                                     boolean enforceWindowsPathBudget,
+                                                     int maxUtf8ComponentBytes) {
+        int componentByteLimit = Math.max(32, Math.min(MAX_UTF8_COMPONENT_BYTES, maxUtf8ComponentBytes));
         String safeFallback = (fallback == null || fallback.trim().isEmpty()) ? "download" : fallback.trim();
         String baseInput = extractCrossPlatformBasename(rawFilename);
         if (baseInput == null || baseInput.isEmpty() || ".".equals(baseInput) || "..".equals(baseInput)) {
@@ -124,12 +143,12 @@ public final class FilenameSanitizer {
         }
 
         // Ensure extension itself leaves room for stem
-        if (ext.length() >= maxNameChars - 1) {
+        if (ext.length() >= maxNameChars - 1 || utf8Length(ext) >= componentByteLimit - 4) {
             ext = "";
         }
 
         int maxStemChars = Math.max(1, maxNameChars - ext.length());
-        int maxStemUtf8Bytes = Math.max(1, MAX_UTF8_COMPONENT_BYTES - utf8Length(ext));
+        int maxStemUtf8Bytes = Math.max(1, componentByteLimit - utf8Length(ext));
 
         stem = truncateStem(stem, maxStemChars, maxStemUtf8Bytes);
         stem = trimTrailingDotsAndSpaces(stem);
@@ -150,6 +169,63 @@ public final class FilenameSanitizer {
             return "download";
         }
         return result;
+    }
+
+    /**
+     * Returns {@code true} if the entry name is a Synology DSM or OS internal metadata folder/file
+     * that should be ignored during NAS directory walks and conflict scans.
+     */
+    public static boolean isSynologySystemEntry(String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        return "@eadir".equals(lower)
+                || "#recycle".equals(lower)
+                || "#snapshot".equals(lower)
+                || ".ds_store".equals(lower)
+                || "thumbs.db".equals(lower);
+    }
+
+    /**
+     * Sanitizes every path segment of a multi-file relative path (e.g. BitTorrent torrent entry)
+     * for safe writing onto SMB/Synology NAS shares: applies NFC normalization, strips traversal
+     * segments, neutralizes Synology reserved names ({@code @eaDir}, {@code #recycle}), and enforces
+     * 143-byte (eCryptfs) or 255-byte component limits.
+     */
+    public static List<String> sanitizeRelativePathSegmentsForNas(String relativePath, boolean encryptedShareMode) {
+        List<String> segments = new ArrayList<String>();
+        if (relativePath == null || relativePath.trim().isEmpty()) {
+            return segments;
+        }
+        int byteLimit = encryptedShareMode ? MAX_SYNOLOGY_ECRYPTFS_BYTES : MAX_UTF8_COMPONENT_BYTES;
+        String[] rawParts = relativePath.replace('\\', '/').split("/");
+        for (int i = 0; i < rawParts.length; i++) {
+            String part = rawParts[i];
+            if (part == null || part.trim().isEmpty() || ".".equals(part.trim()) || "..".equals(part.trim())) {
+                continue;
+            }
+            boolean isLast = (i == rawParts.length - 1);
+            String safe;
+            if (isLast) {
+                safe = sanitizePreservingExtension(part, null, "file", false, byteLimit);
+            } else {
+                String cleaned = cleanCoreCharacters(part);
+                cleaned = stripLeadingDotsAndTrim(cleaned);
+                if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+                    cleaned = "dir";
+                }
+                cleaned = guardWindowsReservedName(cleaned);
+                cleaned = truncateStem(cleaned, DEFAULT_MAX_FILENAME_LENGTH, byteLimit);
+                cleaned = trimTrailingDotsAndSpaces(cleaned);
+                safe = cleaned.isEmpty() ? "dir" : cleaned;
+            }
+            if (isSynologySystemEntry(safe)) {
+                safe = "_" + safe;
+            }
+            segments.add(safe);
+        }
+        return segments;
     }
 
     /**
@@ -210,7 +286,8 @@ public final class FilenameSanitizer {
     }
 
     private static String cleanCoreCharacters(String raw) {
-        String stripped = stripDangerousUnicodeAndNulls(raw);
+        String normalized = Normalizer.normalize(raw, Normalizer.Form.NFC);
+        String stripped = stripDangerousUnicodeAndNulls(normalized);
         StringBuilder sb = new StringBuilder(stripped.length());
         for (int i = 0; i < stripped.length(); i++) {
             char c = stripped.charAt(i);

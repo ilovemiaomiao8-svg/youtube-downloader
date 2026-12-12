@@ -48,6 +48,9 @@ public final class CliOptions {
     private boolean btNoDht;
     private int btPort = BtConfig.DEFAULT_LISTEN_PORT;
 
+    // NAS / SMB local staging options
+    private String nasStagingDir;
+
     public String getUrl() {
         return url;
     }
@@ -312,6 +315,16 @@ public final class CliOptions {
 
     public void setBlockPrivateNet(boolean blockPrivateNet) {
         this.blockPrivateNet = blockPrivateNet;
+    }
+
+    public String getNasStagingDir() {
+        return nasStagingDir;
+    }
+
+    public void setNasStagingDir(String nasStagingDir) {
+        this.nasStagingDir = (nasStagingDir != null && !nasStagingDir.trim().isEmpty())
+                ? nasStagingDir.trim()
+                : null;
     }
 
     public BtConfig toBtConfig() {
