@@ -6,7 +6,9 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -14,6 +16,8 @@ import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Insets;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.File;
 import java.util.Locale;
 
@@ -23,12 +27,17 @@ import java.util.Locale;
  */
 public final class TaskCardPanel extends Theme.RoundedCardPanel {
 
+    private static final Color PILL_CYAN_BG = new Color(0x0D, 0x2B, 0x35);
+
     public interface ActionHandler {
         void onPause(DownloadTask task);
 
         void onResume(DownloadTask task);
 
         void onRemove(DownloadTask task);
+
+        default void onRefreshUrl(DownloadTask task) {
+        }
     }
 
     private final DownloadTask task;
@@ -42,6 +51,7 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
     private final JLabel statusDotLabel;
     private final JLabel metricsLabel;
 
+    private final Theme.ModernButton refreshUrlBtn;
     private final Theme.ModernButton primaryActionBtn;
     private final Theme.ModernButton openFolderBtn;
     private final Theme.ModernButton removeBtn;
@@ -67,10 +77,11 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
 
         boolean isBili = "Bilibili".equalsIgnoreCase(task.getPlatform());
         boolean isBt = task.isBtTask();
+        boolean isDirect = task.isDirectTask();
         Theme.PillBadge platformBadge = new Theme.PillBadge(
-                isBt ? "BT" : (isBili ? "B站" : "YouTube"),
-                isBt ? Theme.PILL_VIOLET_BG : (isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG),
-                isBt ? Theme.PILL_VIOLET_FG : (isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG)
+                isDirect ? "HTTP" : (isBt ? "BT" : (isBili ? "B站" : "YouTube")),
+                isDirect ? PILL_CYAN_BG : (isBt ? Theme.PILL_VIOLET_BG : (isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG)),
+                isDirect ? Theme.ACCENT_CYAN : (isBt ? Theme.PILL_VIOLET_FG : (isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG))
         );
 
         titleLabel = new JLabel(task.getTitle());
@@ -91,6 +102,14 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         actions.setOpaque(false);
+
+        refreshUrlBtn = Theme.ModernButton.secondary("更新链接");
+        refreshUrlBtn.setMargin(new Insets(4, 10, 4, 10));
+        refreshUrlBtn.setPalette(Theme.PILL_AMBER_BG, new Color(0x3D, 0x2E, 0x15),
+                Theme.PILL_AMBER_FG, new Color(0x52, 0x3D, 0x16));
+        refreshUrlBtn.setToolTipText("签发链接已过期？粘贴新直链校验并续传");
+        refreshUrlBtn.addActionListener(e -> handler.onRefreshUrl(task));
+        refreshUrlBtn.setVisible(false);
 
         primaryActionBtn = Theme.ModernButton.secondary("暂停");
         primaryActionBtn.setMargin(new Insets(4, 10, 4, 10));
@@ -114,6 +133,7 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         removeBtn.setMargin(new Insets(4, 7, 4, 7));
         removeBtn.addActionListener(e -> handler.onRemove(task));
 
+        actions.add(refreshUrlBtn);
         actions.add(primaryActionBtn);
         actions.add(openFolderBtn);
         actions.add(removeBtn);
@@ -161,7 +181,39 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         metaRow.add(metricsLabel, BorderLayout.CENTER);
         add(metaRow, BorderLayout.SOUTH);
 
+        if (isDirect) {
+            installDirectContextMenu(handler);
+        }
+
         updateFromTask();
+    }
+
+    private void installDirectContextMenu(ActionHandler handler) {
+        JPopupMenu popup = new JPopupMenu();
+        JMenuItem refreshItem = new JMenuItem("更新下载链接继续...");
+        refreshItem.addActionListener(e -> handler.onRefreshUrl(task));
+        popup.add(refreshItem);
+
+        MouseAdapter trigger = new MouseAdapter() {
+            private void maybeShow(MouseEvent e) {
+                if (e.isPopupTrigger() && task.canResume()) {
+                    popup.show(e.getComponent(), e.getX(), e.getY());
+                }
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                maybeShow(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                maybeShow(e);
+            }
+        };
+        addMouseListener(trigger);
+        titleLabel.addMouseListener(trigger);
+        metricsLabel.addMouseListener(trigger);
     }
 
     public DownloadTask getTask() {
@@ -308,6 +360,9 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
     }
 
     private void updateButtons(DownloadTask.Status status) {
+        boolean showRefresh = task.isDirectTask() && task.isAuthExpired() && task.canResume();
+        refreshUrlBtn.setVisible(showRefresh);
+
         if (status == DownloadTask.Status.COMPLETED) {
             primaryActionBtn.setVisible(false);
             openFolderBtn.setVisible(true);

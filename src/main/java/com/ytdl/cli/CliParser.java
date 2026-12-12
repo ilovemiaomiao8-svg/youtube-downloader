@@ -1,9 +1,12 @@
 package com.ytdl.cli;
 
 import com.ytdl.bt.BtConfig;
+import com.ytdl.download.ChecksumVerifier;
+import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.net.HttpHelper;
 
 /**
- * Parses CLI flags and positional arguments for the video & BitTorrent downloader.
+ * Parses CLI flags and positional arguments for the video, BitTorrent, and direct file downloader.
  */
 public final class CliParser {
 
@@ -59,8 +62,48 @@ public final class CliParser {
                 opts.setFfmpegPath(requireNextValue(args, ++i, arg));
             } else if (arg.startsWith("--ffmpeg=")) {
                 opts.setFfmpegPath(arg.substring("--ffmpeg=".length()));
-            } else if ("--overwrite".equals(arg)) {
+            } else if ("--overwrite".equals(arg) || "--force".equals(arg)) {
                 opts.setOverwrite(true);
+            } else if ("-H".equals(arg) || "--header".equals(arg)) {
+                parseAndAddHeader(opts, requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--header=")) {
+                parseAndAddHeader(opts, arg.substring("--header=".length()));
+            } else if ("--referer".equals(arg)) {
+                String ref = requireNextValue(args, ++i, arg);
+                HttpHelper.validateHeader("Referer", ref);
+                opts.addCustomHeader("Referer", ref);
+            } else if (arg.startsWith("--referer=")) {
+                String ref = arg.substring("--referer=".length()).trim();
+                HttpHelper.validateHeader("Referer", ref);
+                opts.addCustomHeader("Referer", ref);
+            } else if ("--user-agent".equals(arg)) {
+                String ua = requireNextValue(args, ++i, arg);
+                HttpHelper.validateHeader("User-Agent", ua);
+                opts.addCustomHeader("User-Agent", ua);
+            } else if (arg.startsWith("--user-agent=")) {
+                String ua = arg.substring("--user-agent=".length()).trim();
+                HttpHelper.validateHeader("User-Agent", ua);
+                opts.addCustomHeader("User-Agent", ua);
+            } else if ("--direct".equals(arg)) {
+                opts.setDirect(true);
+            } else if ("--resume".equals(arg)) {
+                opts.setResume(true);
+            } else if ("--no-resume".equals(arg)) {
+                opts.setResume(false);
+            } else if ("--limit-rate".equals(arg)) {
+                opts.setLimitRateBytesPerSec(TokenBucketRateLimiter.parseRateLimit(requireNextValue(args, ++i, arg)));
+            } else if (arg.startsWith("--limit-rate=")) {
+                opts.setLimitRateBytesPerSec(TokenBucketRateLimiter.parseRateLimit(arg.substring("--limit-rate=".length())));
+            } else if ("--checksum".equals(arg)) {
+                ChecksumVerifier.ChecksumSpec spec = ChecksumVerifier.parseSpec(requireNextValue(args, ++i, arg));
+                opts.setChecksum(spec != null ? spec.toNormalizedString() : null);
+            } else if (arg.startsWith("--checksum=")) {
+                ChecksumVerifier.ChecksumSpec spec = ChecksumVerifier.parseSpec(arg.substring("--checksum=".length()));
+                opts.setChecksum(spec != null ? spec.toNormalizedString() : null);
+            } else if ("--auto-bt".equals(arg)) {
+                opts.setAutoBt(true);
+            } else if ("--block-private-net".equals(arg)) {
+                opts.setBlockPrivateNet(true);
             } else if ("--verbose".equals(arg)) {
                 opts.setVerbose(true);
             } else if ("-g".equals(arg) || "--gui".equals(arg)) {
@@ -101,12 +144,26 @@ public final class CliParser {
                 throw new IllegalArgumentException("Unknown option: " + arg + " (use --help for usage)");
             } else {
                 if (opts.getUrl() != null) {
-                    throw new IllegalArgumentException("Only one video URL can be specified at a time; unexpected argument: " + arg);
+                    throw new IllegalArgumentException("Only one URL or target can be specified at a time; unexpected argument: " + arg);
                 }
                 opts.setUrl(arg);
             }
         }
         return opts;
+    }
+
+    private static void parseAndAddHeader(CliOptions opts, String rawHeader) {
+        if (rawHeader == null || rawHeader.trim().isEmpty()) {
+            throw new IllegalArgumentException("Header value cannot be empty (expected 'Name: Value')");
+        }
+        int colon = rawHeader.indexOf(':');
+        if (colon <= 0) {
+            throw new IllegalArgumentException("Invalid header format (expected 'Name: Value'): " + rawHeader);
+        }
+        String name = rawHeader.substring(0, colon).trim();
+        String value = rawHeader.substring(colon + 1).trim();
+        HttpHelper.validateHeader(name, value);
+        opts.addCustomHeader(name, value);
     }
 
     private static String requireNextValue(String[] args, int index, String flag) {
@@ -154,12 +211,12 @@ public final class CliParser {
 
     public static String buildHelpText() {
         return ""
-                + "CLI Video & BitTorrent Downloader (Java 21) v" + APP_VERSION + "\n"
+                + "CLI Video, Direct File & BitTorrent Downloader (Java 21) v" + APP_VERSION + "\n"
                 + "\n"
                 + "Usage:\n"
                 + "  ytdl                             Launch interactive CLI mode\n"
                 + "  ytdl --gui                       Launch desktop GUI mode (supports pause & resume)\n"
-                + "  ytdl <URL|magnet|.torrent> [opt] Download a video or BitTorrent resource directly\n"
+                + "  ytdl <URL|magnet|.torrent> [opt] Download a video, direct HTTP file, or BitTorrent resource\n"
                 + "  ytdl -s <keyword>                Search public BitTorrent indexers\n"
                 + "\n"
                 + "Video Options:\n"
@@ -167,14 +224,25 @@ public final class CliParser {
                 + "  -q, --quality <preset>           Quality preset (default: best)\n"
                 + "                                   Values: best, 2160p/4k, 1440p, 1080p, 720p,\n"
                 + "                                           480p, 360p, progressive, audio\n"
-                + "  -F, --list-formats, -i           Show video formats or torrent file list\n"
+                + "  -F, --list-formats, -i, --info   Show video formats, file metadata, or torrent file list\n"
                 + "  -f, --format <itag|v+a>          Download specific itag (e.g. -f 18 or -f 137+140)\n"
                 + "  -t, --threads <1-16>             Concurrent chunk download threads (default: 4)\n"
-                + "  --proxy <url>                    Manual HTTP/SOCKS proxy (used for video & torrent search)\n"
+                + "  --proxy <url>                    Manual HTTP/SOCKS proxy\n"
                 + "  --no-proxy                       Disable automatic proxy detection and connect directly\n"
-                + "  --cookies <file>                 Path to Netscape cookies.txt (for restricted videos)\n"
+                + "  --cookies <file>                 Path to Netscape cookies.txt\n"
                 + "  --ffmpeg <path>                  Custom ffmpeg executable path\n"
-                + "  --overwrite                      Overwrite existing output file instead of auto-numbering\n"
+                + "  --overwrite, --force             Overwrite existing output file instead of auto-numbering\n"
+                + "\n"
+                + "Direct File Download Options:\n"
+                + "  -H, --header \"Name: Value\"       Add custom HTTP request header (repeatable)\n"
+                + "  --referer <url>                  Set HTTP Referer header\n"
+                + "  --user-agent <ua>                Set custom User-Agent header\n"
+                + "  --direct                         Force direct HTTP download (bypass video/BT extractors)\n"
+                + "  --resume / --no-resume           Enable (default) or disable resuming matching .part files\n"
+                + "  --limit-rate <rate>              Max download speed (e.g. 5M, 500K, 2MB/s; 0=unlimited)\n"
+                + "  --checksum <algo:hex>            Verify file integrity (sha256:..., sha1:..., md5:..., crc32:...)\n"
+                + "  --auto-bt                        Auto-parse dynamic application/x-bittorrent responses as BT\n"
+                + "  --block-private-net              Block redirects/connections to loopback & private LAN IPs\n"
                 + "\n"
                 + "BitTorrent & Search Options:\n"
                 + "  -s, --search <keyword>           Search public torrent sources (Apibay/Nyaa/SolidTorrents/YTS)\n"
@@ -195,6 +263,9 @@ public final class CliParser {
                 + "\n"
                 + "Examples:\n"
                 + "  ytdl <youtube-or-bilibili-url> -q 1080p -o D:\\Videos\n"
+                + "  ytdl https://example.com/archive.zip -o D:\\Downloads -t 8 --limit-rate 10M\n"
+                + "  ytdl https://example.com/app.iso --checksum sha256:<64-hex> --cookies cookies.txt\n"
+                + "  ytdl https://example.com/file.bin -i\n"
                 + "  ytdl \"magnet:?xt=urn:btih:...\" -o D:\\Downloads --bt-max-up 512K\n"
                 + "  ytdl movie.torrent -F\n"
                 + "  ytdl movie.torrent --files 0,2-3 -o D:\\Downloads\n"

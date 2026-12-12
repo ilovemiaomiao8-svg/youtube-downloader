@@ -3,6 +3,7 @@ package com.ytdl.cli;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -75,5 +76,46 @@ public class CliParserTest {
         assertEquals("socks5://127.0.0.1:7897", bt.getBtProxy());
         assertEquals(51413, bt.getBtPort());
         assertTrue(bt.isBtNoDht());
+    }
+
+    @Test
+    public void testParseDirectDownloadFlags() {
+        String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        CliOptions direct = CliParser.parse(new String[]{
+                "https://example.com/archive.zip",
+                "-H", "Authorization: Bearer token123",
+                "--header=X-Custom: val1",
+                "--referer", "https://example.com/page",
+                "--user-agent=MyAgent/2.0",
+                "--direct",
+                "--no-resume",
+                "--limit-rate", "5M",
+                "--checksum", "sha256:" + sha,
+                "--force",
+                "--auto-bt",
+                "--block-private-net"
+        });
+        assertEquals("https://example.com/archive.zip", direct.getUrl());
+        assertEquals("Bearer token123", direct.getCustomHeaders().get("Authorization"));
+        assertEquals("val1", direct.getCustomHeaders().get("X-Custom"));
+        assertEquals("https://example.com/page", direct.getCustomHeaders().get("Referer"));
+        assertEquals("MyAgent/2.0", direct.getCustomHeaders().get("User-Agent"));
+        assertTrue(direct.isDirect());
+        assertFalse(direct.isResume());
+        assertEquals(5L * 1024L * 1024L, direct.getLimitRateBytesPerSec());
+        assertEquals("sha256:" + sha, direct.getChecksum());
+        assertTrue(direct.isOverwrite());
+        assertTrue(direct.isAutoBt());
+        assertTrue(direct.isBlockPrivateNet());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testRejectInvalidHeaderInjection() {
+        CliParser.parse(new String[]{"-H", "X-Test: val\r\nEvil: 1", "https://example.com/a.bin"});
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testRejectInvalidChecksumFormat() {
+        CliParser.parse(new String[]{"--checksum", "sha256:nothex", "https://example.com/a.bin"});
     }
 }

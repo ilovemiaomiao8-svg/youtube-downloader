@@ -11,11 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Persists GUI download tasks to ~/.ytdl/gui_tasks.json so paused and interrupted
  * tasks survive application restarts and can be resumed seamlessly.
+ * Backward compatible with legacy v1 records lacking {@code sourceType} and direct-file fields.
  */
 public final class TaskStore {
 
@@ -65,6 +68,10 @@ public final class TaskStore {
                         || restoredStatus == DownloadTask.Status.MUXING) {
                     restoredStatus = DownloadTask.Status.PAUSED;
                     stage = "已保存断点，点击继续下载";
+                } else if (r.authExpired && restoredStatus == DownloadTask.Status.PAUSED) {
+                    if (stage == null || stage.trim().isEmpty()) {
+                        stage = "链接/鉴权已过期，请点击「更新链接」续传";
+                    }
                 }
                 DownloadTask task = new DownloadTask(
                         r.id,
@@ -85,9 +92,24 @@ public final class TaskStore {
                         r.downloadedBytes > 0 && restoredStatus == DownloadTask.Status.PAUSED,
                         r.createdAtMs
                 );
+                task.setSourceType(parseSourceType(r.sourceType, r.platform));
                 task.setBtSelectedFiles(r.btSelectedFiles);
                 task.setBtInfoHash(r.btInfoHash);
                 task.setTotalUploadedBytes(r.totalUploadedBytes);
+
+                // Direct HTTP/HTTPS fields
+                task.setPreferredFilename(r.preferredFilename);
+                task.setFinalUrl(r.finalUrl);
+                task.setContentType(r.contentType);
+                task.setEtag(r.etag);
+                task.setLastModified(r.lastModified);
+                task.setSupportsRange(r.supportsRange);
+                if (r.customHeaders != null && !r.customHeaders.isEmpty()) {
+                    task.setCustomHeaders(r.customHeaders);
+                }
+                task.setExpectedChecksum(r.expectedChecksum);
+                task.setAuthExpired(r.authExpired);
+
                 result.add(task);
             }
         } catch (Exception ignored) {
@@ -104,6 +126,7 @@ public final class TaskStore {
             TaskRecord r = new TaskRecord();
             r.id = t.getId();
             r.url = t.getUrl();
+            r.sourceType = t.getSourceType().name();
             r.title = t.getTitle();
             r.author = t.getAuthor();
             r.platform = t.getPlatform();
@@ -121,6 +144,19 @@ public final class TaskStore {
             r.btSelectedFiles = t.getBtSelectedFiles();
             r.btInfoHash = t.getBtInfoHash();
             r.totalUploadedBytes = t.getTotalUploadedBytes();
+
+            r.preferredFilename = t.getPreferredFilename();
+            r.finalUrl = t.getFinalUrl();
+            r.contentType = t.getContentType();
+            r.etag = t.getEtag();
+            r.lastModified = t.getLastModified();
+            r.supportsRange = t.isSupportsRange();
+            if (!t.getCustomHeaders().isEmpty()) {
+                r.customHeaders = new LinkedHashMap<String, String>(t.getCustomHeaders());
+            }
+            r.expectedChecksum = t.getExpectedChecksum();
+            r.authExpired = t.isAuthExpired();
+
             records.add(r);
         }
         try {
@@ -151,9 +187,20 @@ public final class TaskStore {
         }
     }
 
+    private static DownloadTask.SourceType parseSourceType(String name, String platform) {
+        if (name != null && !name.trim().isEmpty()) {
+            try {
+                return DownloadTask.SourceType.valueOf(name.trim());
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return DownloadTask.inferSourceType(platform);
+    }
+
     private static final class TaskRecord {
         String id;
         String url;
+        String sourceType;
         String title;
         String author;
         String platform;
@@ -171,5 +218,16 @@ public final class TaskStore {
         String btSelectedFiles;
         String btInfoHash;
         long totalUploadedBytes;
+
+        // Direct HTTP/HTTPS fields (optional in v1 JSON)
+        String preferredFilename;
+        String finalUrl;
+        String contentType;
+        String etag;
+        String lastModified;
+        boolean supportsRange;
+        Map<String, String> customHeaders;
+        String expectedChecksum;
+        boolean authExpired;
     }
 }

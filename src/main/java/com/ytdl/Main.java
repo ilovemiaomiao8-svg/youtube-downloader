@@ -9,21 +9,42 @@ import com.ytdl.bt.search.TorrentSearchService;
 import com.ytdl.cli.BtCliPrinter;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
+import com.ytdl.cli.DirectCliPrinter;
 import com.ytdl.cli.FormatTablePrinter;
 import com.ytdl.cli.InteractiveShell;
+import com.ytdl.cli.ProgressBar;
+import com.ytdl.download.ChecksumMismatchException;
+import com.ytdl.download.ConflictPolicy;
+import com.ytdl.download.DirectDownloadRequest;
+import com.ytdl.download.DirectFileService;
+import com.ytdl.download.DownloadAuthExpiredException;
+import com.ytdl.download.DownloadCancelledException;
 import com.ytdl.download.DownloadControl;
+import com.ytdl.download.DownloadPausedException;
+import com.ytdl.download.InsufficientDiskSpaceException;
+import com.ytdl.download.TokenBucketRateLimiter;
 import com.ytdl.gui.MainWindow;
+import com.ytdl.net.DirectFileMetadata;
+import com.ytdl.net.HttpHelper;
+import com.ytdl.net.HttpStatusException;
+import com.ytdl.net.InputClassifier;
 import com.ytdl.net.ProxyConfig;
 import com.ytdl.youtube.VideoInfo;
 
 import java.awt.GraphicsEnvironment;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Main entry point for the CLI Video Downloader.
+ * Main entry point for the CLI Video, Direct File & BitTorrent Downloader.
  */
 public final class Main {
 
@@ -113,14 +134,64 @@ public final class Main {
             return 0;
         }
 
-        // Direct CLI BitTorrent mode (magnet / .torrent / remote .torrent / bare InfoHash)
-        if (BtInputParser.isBtInput(options.getUrl())) {
-            return runCliBtDownload(options, service);
-        }
+        return dispatchSingleInput(options.getUrl(), options, proxyConfig, service);
+    }
 
-        // Direct CLI video mode
+    private static int dispatchSingleInput(String rawInput,
+                                           CliOptions options,
+                                           ProxyConfig proxyConfig,
+                                           DownloadService service) {
+        InputClassifier.Result classified = InputClassifier.classify(rawInput, options.isDirect());
+        switch (classified.getType()) {
+            case BITTORRENT:
+                return runCliBtDownload(classified.getNormalizedInput(), options, service);
+            case DIRECT_HTTP:
+                return runCliDirectDownload(classified.getNormalizedInput(), options, proxyConfig, service);
+            case BATCH_LIST:
+                return runCliBatchFile(classified.getNormalizedInput(), options, proxyConfig, service);
+            case YOUTUBE:
+            case BILIBILI:
+                return runCliVideoDownload(classified.getNormalizedInput(), options, service);
+            case UNKNOWN:
+            default:
+                System.err.println("Error: Unsupported input (" + classified.getReason() + "): " + rawInput);
+                System.err.println("Supported: YouTube/Bilibili URLs, HTTP/HTTPS direct file URLs, magnet/.torrent, or a local .txt URL list.");
+                return 2;
+        }
+    }
+
+    private static int runCliBatchFile(String filePath,
+                                       CliOptions options,
+                                       ProxyConfig proxyConfig,
+                                       DownloadService service) {
+        List<String> lines;
         try {
-            VideoInfo info = service.fetchInfo(options.getUrl());
+            lines = Files.readAllLines(Paths.get(filePath), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            System.err.println("Failed to read batch file " + filePath + ": " + e.getMessage());
+            return 1;
+        }
+        int total = 0;
+        int failed = 0;
+        for (String line : lines) {
+            String trimmed = InputClassifier.cleanInput(line);
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            total++;
+            System.out.println("\n=== Batch Item [" + total + "]: " + trimmed + " ===");
+            int rc = dispatchSingleInput(trimmed, options, proxyConfig, service);
+            if (rc != 0) {
+                failed++;
+            }
+        }
+        System.out.println("\nBatch complete: " + (total - failed) + " succeeded, " + failed + " failed.");
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static int runCliVideoDownload(String targetUrl, CliOptions options, DownloadService service) {
+        try {
+            VideoInfo info = service.fetchInfo(targetUrl);
             if (options.isListFormats()) {
                 service.printFormats(info);
                 return 0;
@@ -152,6 +223,141 @@ public final class Main {
         }
     }
 
+    private static int runCliDirectDownload(String url,
+                                            CliOptions options,
+                                            ProxyConfig proxyConfig,
+                                            DownloadService service) {
+        Path cookiePath = (options.getCookiesPath() != null && !options.getCookiesPath().trim().isEmpty())
+                ? Paths.get(options.getCookiesPath().trim())
+                : null;
+
+        HttpHelper directHttp = new HttpHelper(proxyConfig)
+                .withCookieFile(cookiePath)
+                .withBlockPrivateNet(options.isBlockPrivateNet());
+
+        TokenBucketRateLimiter rateLimiter = options.getLimitRateBytesPerSec() > 0L
+                ? new TokenBucketRateLimiter(options.getLimitRateBytesPerSec())
+                : null;
+
+        DirectFileService directService = new DirectFileService(directHttp, options.getThreads(), -1L, rateLimiter);
+
+        final DownloadControl control = new DownloadControl();
+        final CountDownLatch finishedLatch = new CountDownLatch(1);
+        Thread shutdownHook = new Thread(() -> {
+            control.pause();
+            try {
+                finishedLatch.await(2500L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }, "ytdl-direct-cli-shutdown");
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+        ProgressBar progressBar = new ProgressBar(System.out);
+        try {
+            System.out.println("Probing file metadata (" + proxyConfig.getSourceDescription() + ")...");
+            DirectFileMetadata meta = directService.probe(url, options.getCustomHeaders(), cookiePath);
+            DirectCliPrinter.printMetadataSummary(System.out, meta);
+
+            if (options.isListFormats()) {
+                return 0;
+            }
+
+            // Optional dynamic .torrent handoff to BitTorrent engine only when --auto-bt is explicitly enabled
+            if (meta.isTorrentContent() && options.isAutoBt() && !options.isDirect()) {
+                System.out.println("Handing off dynamic .torrent URL to BitTorrent engine (--auto-bt)...");
+                finishedLatch.countDown();
+                removeShutdownHookQuietly(shutdownHook);
+                return runCliBtDownload(meta.getFinalUrl(), options, service);
+            }
+
+            ConflictPolicy conflictPolicy;
+            if (options.isOverwrite()) {
+                conflictPolicy = ConflictPolicy.OVERWRITE;
+            } else if (options.isResume()) {
+                conflictPolicy = ConflictPolicy.RESUME_IF_MATCH;
+            } else {
+                conflictPolicy = ConflictPolicy.AUTO_RENAME;
+            }
+
+            String rawOutput = options.getOutputPath();
+            File outputTarget = new File(rawOutput);
+            String rawOutputHint = options.isOutputPathExplicit()
+                    ? rawOutput
+                    : (rawOutput.endsWith("/") || rawOutput.endsWith("\\") ? rawOutput : rawOutput + File.separator);
+            DirectDownloadRequest request = DirectDownloadRequest.builder(url, outputTarget)
+                    .metadata(meta)
+                    .headers(options.getCustomHeaders())
+                    .cookieFile(cookiePath)
+                    .resumable(options.isResume())
+                    .conflictPolicy(conflictPolicy)
+                    .expectedChecksum(options.getChecksum())
+                    .build();
+
+            DirectFileService.DirectDownloadResult result = directService.download(
+                    request, rawOutputHint, progressBar, control);
+            progressBar.finishLineIfActive();
+
+            if (result.isSkipped()) {
+                System.out.println("Skipped (already exists): " + result.getOutputFile().getAbsolutePath());
+            } else {
+                System.out.println("Download complete!" + (result.isResumed() ? " (resumed)" : ""));
+                System.out.println("Saved to : " + result.getOutputFile().getAbsolutePath());
+            }
+            return 0;
+        } catch (DownloadPausedException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Download paused. Partial data (.part / .part.meta) preserved for resume.");
+            return 130;
+        } catch (DownloadCancelledException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Download cancelled.");
+            return 130;
+        } catch (DownloadAuthExpiredException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Authentication/link expired (HTTP " + e.getStatusCode() + "): " + e.getMessage());
+            System.err.println("Partial download (.part / .part.meta) has been preserved. Refresh your link/cookies and re-run to resume.");
+            return 1;
+        } catch (ChecksumMismatchException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Checksum verification failed: " + e.getMessage());
+            System.err.println("The partial file has been preserved for inspection: " + e.getPartialFile());
+            return 1;
+        } catch (InsufficientDiskSpaceException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Insufficient disk space: " + e.getMessage());
+            return 1;
+        } catch (HttpStatusException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("HTTP Error (" + e.getStatusCode() + "): " + e.getMessage());
+            if (options.isVerbose()) {
+                e.printStackTrace(System.err);
+            }
+            return 1;
+        } catch (IllegalArgumentException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Error: " + e.getMessage());
+            return 2;
+        } catch (IOException e) {
+            progressBar.finishLineIfActive();
+            System.err.println("Download error: " + e.getMessage());
+            if (options.isVerbose()) {
+                e.printStackTrace(System.err);
+            }
+            return 1;
+        } finally {
+            finishedLatch.countDown();
+            removeShutdownHookQuietly(shutdownHook);
+        }
+    }
+
+    private static void removeShutdownHookQuietly(Thread hook) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException ignored) {
+        }
+    }
+
     private static int runCliTorrentSearch(CliOptions options, ProxyConfig proxyConfig) {
         String query = options.getSearchQuery().trim();
         System.out.println("Searching torrents for \"" + query + "\" (" + proxyConfig.getSourceDescription() + ")...");
@@ -172,7 +378,7 @@ public final class Main {
         return 0;
     }
 
-    private static int runCliBtDownload(CliOptions options, DownloadService service) {
+    private static int runCliBtDownload(String targetInput, CliOptions options, DownloadService service) {
         BtConfig btConfig = options.toBtConfig();
         BtEngine btEngine = new BtEngine(btConfig);
         final DownloadControl control = new DownloadControl();
@@ -185,7 +391,7 @@ public final class Main {
         try {
             if (options.isListFormats()) {
                 System.out.println("Fetching BitTorrent metadata...");
-                TorrentMetadata meta = btEngine.fetchMetadata(options.getUrl(), service.getHttpHelper(), 45);
+                TorrentMetadata meta = btEngine.fetchMetadata(targetInput, service.getHttpHelper(), 45);
                 BtCliPrinter.printTorrentSummary(System.out, meta);
                 BtCliPrinter.printTorrentFilesTable(System.out, meta);
                 return 0;
@@ -195,7 +401,7 @@ public final class Main {
             Set<Integer> selectedFiles = null;
             if (options.getBtFiles() != null && !options.getBtFiles().trim().isEmpty()) {
                 System.out.println("Fetching torrent file list for --files selection...");
-                meta = btEngine.fetchMetadata(options.getUrl(), service.getHttpHelper(), 45);
+                meta = btEngine.fetchMetadata(targetInput, service.getHttpHelper(), 45);
                 BtCliPrinter.printTorrentSummary(System.out, meta);
                 selectedFiles = BtInputParser.parseFileSelectionSpec(options.getBtFiles(), meta.getFiles().size());
                 System.out.println("Selected files : " + selectedFiles.size() + " / " + meta.getNonPadFileCount());
@@ -212,7 +418,7 @@ public final class Main {
             BtCliPrinter.BtCliProgressRenderer renderer = new BtCliPrinter.BtCliProgressRenderer(System.out);
             try {
                 File saved = btEngine.download(
-                        options.getUrl(),
+                        targetInput,
                         meta,
                         outDir,
                         selectedFiles,
@@ -241,10 +447,7 @@ public final class Main {
             return 1;
         } finally {
             btEngine.shutdown();
-            try {
-                Runtime.getRuntime().removeShutdownHook(shutdownHook);
-            } catch (IllegalStateException ignored) {
-            }
+            removeShutdownHookQuietly(shutdownHook);
         }
     }
 }

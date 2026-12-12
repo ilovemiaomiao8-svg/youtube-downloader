@@ -7,7 +7,17 @@ import com.ytdl.bt.BtInputParser;
 import com.ytdl.bt.TorrentMetadata;
 import com.ytdl.bt.search.TorrentSearchResult;
 import com.ytdl.bt.search.TorrentSearchService;
+import com.ytdl.download.ChecksumMismatchException;
+import com.ytdl.download.ConflictPolicy;
+import com.ytdl.download.DirectDownloadRequest;
+import com.ytdl.download.DirectFileService;
+import com.ytdl.download.DownloadAuthExpiredException;
 import com.ytdl.download.DownloadControl;
+import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.net.DirectFileMetadata;
+import com.ytdl.net.HttpHelper;
+import com.ytdl.net.InputClassifier;
+import com.ytdl.util.FilenameSanitizer;
 import com.ytdl.youtube.VideoInfo;
 
 import java.io.BufferedReader;
@@ -16,12 +26,15 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * Interactive command-line shell supporting YouTube, Bilibili, BitTorrent downloads, and torrent search.
+ * Interactive command-line shell supporting YouTube, Bilibili, generic HTTP/HTTPS direct files,
+ * BitTorrent downloads, and torrent search.
  */
 public final class InteractiveShell {
 
@@ -43,7 +56,7 @@ public final class InteractiveShell {
         try {
             while (true) {
                 out.println();
-                out.print("Enter URL / magnet / .torrent (or 'search <keyword>', 'h' help, 'q' quit): ");
+                out.print("Enter URL / file link / magnet / .torrent (or 'direct <url>', 'search <kw>', 'h', 'q'): ");
                 out.flush();
 
                 String line;
@@ -75,12 +88,34 @@ public final class InteractiveShell {
                     handleTorrentSearch(query);
                     continue;
                 }
-                if (BtInputParser.isBtInput(trimmed)) {
-                    handleBtInput(trimmed);
-                    continue;
+
+                boolean forceDirect = baseOptions.isDirect();
+                String candidate = trimmed;
+                if (lower.startsWith("direct ")) {
+                    forceDirect = true;
+                    candidate = trimmed.substring("direct ".length()).trim();
                 }
 
-                handleSingleVideo(trimmed);
+                InputClassifier.Result classified = InputClassifier.classify(candidate, forceDirect);
+                switch (classified.getType()) {
+                    case BITTORRENT:
+                        handleBtInput(classified.getNormalizedInput());
+                        break;
+                    case DIRECT_HTTP:
+                        handleDirectFile(classified.getNormalizedInput(), forceDirect);
+                        break;
+                    case YOUTUBE:
+                    case BILIBILI:
+                        handleSingleVideo(classified.getNormalizedInput());
+                        break;
+                    case BATCH_LIST:
+                        out.println("Batch file detected. Pass it via CLI directly: ytdl \"" + classified.getNormalizedInput() + "\"");
+                        break;
+                    case UNKNOWN:
+                    default:
+                        out.println("Unrecognized input (" + classified.getReason() + "). Enter a video URL, direct HTTP/HTTPS file link, or magnet/.torrent.");
+                        break;
+                }
             }
         } finally {
             if (btEngine != null) {
@@ -95,6 +130,145 @@ public final class InteractiveShell {
             btEngine = new BtEngine(cfg);
         }
         return btEngine;
+    }
+
+    private void handleDirectFile(String url, boolean forceDirect) {
+        ProgressBar progressBar = new ProgressBar(out);
+        try {
+            Path cookiePath = (baseOptions.getCookiesPath() != null && !baseOptions.getCookiesPath().trim().isEmpty())
+                    ? Paths.get(baseOptions.getCookiesPath().trim())
+                    : null;
+
+            HttpHelper directHttp = new HttpHelper(service.getProxyConfig())
+                    .withCookieFile(cookiePath)
+                    .withBlockPrivateNet(baseOptions.isBlockPrivateNet());
+
+            TokenBucketRateLimiter limiter = baseOptions.getLimitRateBytesPerSec() > 0L
+                    ? new TokenBucketRateLimiter(baseOptions.getLimitRateBytesPerSec())
+                    : null;
+
+            DirectFileService directService = new DirectFileService(directHttp, baseOptions.getThreads(), -1L, limiter);
+
+            out.println("Probing direct file metadata...");
+            DirectFileMetadata meta = directService.probe(url, baseOptions.getCustomHeaders(), cookiePath);
+            DirectCliPrinter.printMetadataSummary(out, meta);
+
+            if (meta.isTorrentContent() && !forceDirect) {
+                out.println("Select action for this .torrent response:");
+                out.println("  [1] Download .torrent file directly (default, press Enter)");
+                out.println("  [2] Parse as BitTorrent and download torrent contents");
+                out.println("  [0] Cancel");
+                out.print("Choice [1]: ");
+                out.flush();
+
+                String choice = reader.readLine();
+                if (choice == null) {
+                    return;
+                }
+                choice = choice.trim();
+                if ("0".equals(choice)) {
+                    out.println("Cancelled.");
+                    return;
+                }
+                if ("2".equals(choice)) {
+                    handleBtInput(meta.getFinalUrl());
+                    return;
+                }
+            } else {
+                out.println("Select direct file action:");
+                out.println("  [1] Download file (default, press Enter)");
+                out.println("  [2] Download with custom filename");
+                out.println("  [0] Cancel");
+                out.print("Choice [1]: ");
+                out.flush();
+
+                String choice = reader.readLine();
+                if (choice == null) {
+                    return;
+                }
+                choice = choice.trim();
+                if ("0".equals(choice)) {
+                    out.println("Cancelled.");
+                    return;
+                }
+                String customName = null;
+                if ("2".equals(choice)) {
+                    out.print("Enter filename (default: " + meta.getSuggestedFilename() + "): ");
+                    out.flush();
+                    String entered = reader.readLine();
+                    if (entered != null && !entered.trim().isEmpty()) {
+                        customName = entered.trim();
+                    }
+                } else if (!choice.isEmpty() && !"1".equals(choice)) {
+                    out.println("Invalid option: " + choice);
+                    return;
+                }
+
+                ConflictPolicy policy = baseOptions.isOverwrite()
+                        ? ConflictPolicy.OVERWRITE
+                        : (baseOptions.isResume() ? ConflictPolicy.RESUME_IF_MATCH : ConflictPolicy.AUTO_RENAME);
+
+                File outputTarget;
+                if (customName != null) {
+                    Path dir = Paths.get(baseOptions.getOutputPath()).toAbsolutePath().normalize();
+                    outputTarget = FilenameSanitizer.resolveSafeChildPath(dir, customName, "download").toFile();
+                } else {
+                    outputTarget = new File(baseOptions.getOutputPath());
+                }
+
+                DirectDownloadRequest req = DirectDownloadRequest.builder(url, outputTarget)
+                        .metadata(meta)
+                        .headers(baseOptions.getCustomHeaders())
+                        .cookieFile(cookiePath)
+                        .resumable(baseOptions.isResume())
+                        .conflictPolicy(policy)
+                        .expectedChecksum(baseOptions.getChecksum())
+                        .build();
+
+                DirectFileService.DirectDownloadResult result = directService.download(
+                        req,
+                        customName == null ? ensureDirHint(baseOptions.getOutputPath()) : null,
+                        progressBar,
+                        DownloadControl.NONE);
+                progressBar.finishLineIfActive();
+                out.println("Direct download complete! Saved to: " + result.getOutputFile().getAbsolutePath());
+                return;
+            }
+
+            // Fallback branch when user chose [1] on a dynamic .torrent
+            ConflictPolicy policy = baseOptions.isOverwrite()
+                    ? ConflictPolicy.OVERWRITE
+                    : (baseOptions.isResume() ? ConflictPolicy.RESUME_IF_MATCH : ConflictPolicy.AUTO_RENAME);
+            DirectDownloadRequest req = DirectDownloadRequest.builder(url, new File(baseOptions.getOutputPath()))
+                    .metadata(meta)
+                    .headers(baseOptions.getCustomHeaders())
+                    .cookieFile(cookiePath)
+                    .resumable(baseOptions.isResume())
+                    .conflictPolicy(policy)
+                    .expectedChecksum(baseOptions.getChecksum())
+                    .build();
+            DirectFileService.DirectDownloadResult result = directService.download(
+                    req, ensureDirHint(baseOptions.getOutputPath()), progressBar, DownloadControl.NONE);
+            progressBar.finishLineIfActive();
+            out.println("Direct download complete! Saved to: " + result.getOutputFile().getAbsolutePath());
+        } catch (DownloadAuthExpiredException e) {
+            progressBar.finishLineIfActive();
+            out.println("Authentication/link expired (HTTP " + e.getStatusCode() + "): " + e.getMessage());
+            out.println("Partial files (.part / .part.meta) preserved for resume.");
+        } catch (ChecksumMismatchException e) {
+            progressBar.finishLineIfActive();
+            out.println("Checksum verification failed: " + e.getMessage());
+            out.println("Partial file kept at: " + e.getPartialFile());
+        } catch (IllegalArgumentException e) {
+            progressBar.finishLineIfActive();
+            out.println("Invalid direct download input: " + e.getMessage());
+        } catch (IOException e) {
+            progressBar.finishLineIfActive();
+            out.println("Direct download failed: " + e.getMessage());
+        } catch (Exception e) {
+            progressBar.finishLineIfActive();
+            out.println("Error: " + e.getMessage());
+        }
     }
 
     private void handleTorrentSearch(String query) {
@@ -286,9 +460,16 @@ public final class InteractiveShell {
         }
     }
 
+    private static String ensureDirHint(String path) {
+        if (path == null || path.isEmpty()) {
+            return "." + File.separator;
+        }
+        return (path.endsWith("/") || path.endsWith("\\")) ? path : (path + File.separator);
+    }
+
     private void printBanner() {
         out.println("========================================================================");
-        out.println("                 CLI Video Downloader (Java 21) v" + CliParser.APP_VERSION);
+        out.println("         CLI Video, Direct File & BT Downloader (Java 21) v" + CliParser.APP_VERSION);
         out.println("========================================================================");
         out.println("Proxy      : " + service.getProxyConfig().getSourceDescription());
         out.println("Mux Engine : " + (service.isFfmpegAvailable()

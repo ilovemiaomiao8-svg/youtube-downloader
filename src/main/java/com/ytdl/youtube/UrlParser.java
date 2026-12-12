@@ -112,6 +112,69 @@ public final class UrlParser {
         return id != null && VIDEO_ID_PATTERN.matcher(id).matches();
     }
 
+    /**
+     * Returns true if the input is an HTTP/HTTPS URL (or schemeless host/path) pointing to a
+     * YouTube page domain ({@code youtube.com}, {@code *.youtube.com}, {@code youtu.be},
+     * {@code youtube-nocookie.com}, {@code *.youtube-nocookie.com}).
+     * Explicitly returns {@code false} for media CDN hosts such as {@code googlevideo.com}.
+     */
+    public static boolean isYouTubeUrl(String input) {
+        if (input == null || input.trim().isEmpty()) {
+            return false;
+        }
+        String trimmed = stripSurroundingQuotes(stripInvisibleChars(input).trim());
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String normalized = trimmed;
+        if (!normalized.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")) {
+            if (!normalized.contains(".")) {
+                return false;
+            }
+            normalized = "https://" + normalized;
+        }
+        URI uri;
+        try {
+            uri = new URI(normalized);
+        } catch (URISyntaxException e) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+            return false;
+        }
+        String host = uri.getHost();
+        if (host == null) {
+            return false;
+        }
+        String lowerHost = host.toLowerCase(Locale.ROOT);
+        if (lowerHost.startsWith("www.")) {
+            lowerHost = lowerHost.substring(4);
+        }
+        if ("googlevideo.com".equals(lowerHost) || lowerHost.endsWith(".googlevideo.com")) {
+            return false;
+        }
+        return "youtu.be".equals(lowerHost)
+                || "youtube.com".equals(lowerHost)
+                || lowerHost.endsWith(".youtube.com")
+                || "youtube-nocookie.com".equals(lowerHost)
+                || lowerHost.endsWith(".youtube-nocookie.com");
+    }
+
+    /**
+     * Returns true if the input is a YouTube URL or a bare 11-character YouTube video ID.
+     */
+    public static boolean isYouTubeInput(String input) {
+        if (input == null || input.trim().isEmpty()) {
+            return false;
+        }
+        String trimmed = stripSurroundingQuotes(stripInvisibleChars(input).trim());
+        if (VIDEO_ID_PATTERN.matcher(trimmed).matches()) {
+            return true;
+        }
+        return isYouTubeUrl(trimmed);
+    }
+
     private static String stripInvisibleChars(String s) {
         // Strip UTF-8 BOM (\uFEFF), zero-width spaces (\u200B-\u200F, \u2060) often present in clipboard/pipes
         return s.replaceAll("[\\uFEFF\\u200B-\\u200F\\u2060]", "");

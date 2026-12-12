@@ -5,10 +5,16 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class TaskStoreTest {
@@ -79,5 +85,83 @@ public class TaskStoreTest {
         assertEquals("0,2", restored.getBtSelectedFiles());
         assertEquals("0123456789abcdef0123456789abcdef01234567", restored.getBtInfoHash());
         assertEquals(50_000L, restored.getTotalUploadedBytes());
+    }
+
+    @Test
+    public void testSaveAndRestoreDirectTaskFields() {
+        File storeFile = new File(tempFolder.getRoot(), "gui_direct_tasks.json");
+        TaskStore store = new TaskStore(storeFile);
+
+        DownloadTask direct = new DownloadTask(
+                "https://cdn.example.com/file.zip?sig=old",
+                "file.zip", "cdn.example.com", "HTTP", "direct", null, "ZIP · 多线程",
+                "downloads", "downloads/file.zip");
+        direct.setSourceType(DownloadTask.SourceType.DIRECT);
+        direct.setPreferredFilename("custom.zip");
+        direct.setFinalUrl("https://edge.example.com/file.zip");
+        direct.setContentType("application/zip");
+        direct.setEtag("\"abc-123\"");
+        direct.setLastModified("Wed, 21 Oct 2015 07:28:00 GMT");
+        direct.setSupportsRange(true);
+        Map<String, String> hdrs = new LinkedHashMap<String, String>();
+        hdrs.put("Referer", "https://example.com/");
+        direct.setCustomHeaders(hdrs);
+        direct.setExpectedChecksum("md5:0123456789abcdef0123456789abcdef");
+        direct.setAuthExpired(true);
+        direct.setStatus(DownloadTask.Status.PAUSED);
+        direct.setStageLabel("链接/鉴权已过期 (HTTP 403)，请点击「更新链接」续传");
+        direct.setDownloadedBytes(2048L);
+        direct.setTotalBytes(8192L);
+
+        store.saveTasks(Collections.singletonList(direct));
+
+        List<DownloadTask> loaded = store.loadTasks();
+        assertEquals(1, loaded.size());
+        DownloadTask r = loaded.get(0);
+        assertTrue(r.isDirectTask());
+        assertEquals(DownloadTask.SourceType.DIRECT, r.getSourceType());
+        assertEquals("custom.zip", r.getPreferredFilename());
+        assertEquals("https://edge.example.com/file.zip", r.getFinalUrl());
+        assertEquals("application/zip", r.getContentType());
+        assertEquals("\"abc-123\"", r.getEtag());
+        assertEquals("Wed, 21 Oct 2015 07:28:00 GMT", r.getLastModified());
+        assertTrue(r.isSupportsRange());
+        assertEquals("https://example.com/", r.getCustomHeaders().get("Referer"));
+        assertEquals("md5:0123456789abcdef0123456789abcdef", r.getExpectedChecksum());
+        assertTrue(r.isAuthExpired());
+        assertEquals(DownloadTask.Status.PAUSED, r.getStatus());
+        assertTrue(r.getStageLabel().contains("更新链接"));
+    }
+
+    @Test
+    public void testLoadsLegacyV1JsonWithoutSourceType() throws Exception {
+        File storeFile = new File(tempFolder.getRoot(), "legacy_v1_tasks.json");
+        String legacyJson = "[\n"
+                + "  {\n"
+                + "    \"id\": \"legacy-1\",\n"
+                + "    \"url\": \"https://www.bilibili.com/video/BV1xx411c7mD\",\n"
+                + "    \"title\": \"Legacy Bili\",\n"
+                + "    \"author\": \"UP\",\n"
+                + "    \"platform\": \"Bilibili\",\n"
+                + "    \"quality\": \"1080p\",\n"
+                + "    \"formatSummary\": \"1080p\",\n"
+                + "    \"outputDir\": \"downloads\",\n"
+                + "    \"status\": \"COMPLETED\",\n"
+                + "    \"downloadedBytes\": 1234,\n"
+                + "    \"totalBytes\": 1234,\n"
+                + "    \"createdAtMs\": 1700000000000\n"
+                + "  }\n"
+                + "]";
+        Files.write(storeFile.toPath(), legacyJson.getBytes(StandardCharsets.UTF_8));
+
+        TaskStore store = new TaskStore(storeFile);
+        List<DownloadTask> loaded = store.loadTasks();
+        assertEquals(1, loaded.size());
+        DownloadTask t = loaded.get(0);
+        assertEquals(DownloadTask.SourceType.BILIBILI, t.getSourceType());
+        assertFalse(t.isDirectTask());
+        assertFalse(t.isBtTask());
+        assertTrue(t.getCustomHeaders().isEmpty());
+        assertFalse(t.isAuthExpired());
     }
 }

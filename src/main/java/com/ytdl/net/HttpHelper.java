@@ -726,6 +726,32 @@ public final class HttpHelper {
         }
     }
 
+    /**
+     * Validates an HTTP header name and value against CRLF/NUL header injection and empty names.
+     *
+     * @throws IllegalArgumentException if the header name or value is invalid
+     */
+    public static void validateHeader(String name, String value) {
+        if (name == null || name.trim().isEmpty()) {
+            throw new IllegalArgumentException("HTTP header name cannot be empty");
+        }
+        String trimmedName = name.trim();
+        for (int i = 0; i < trimmedName.length(); i++) {
+            char c = trimmedName.charAt(i);
+            if (c <= 0x20 || c >= 0x7F || c == ':') {
+                throw new IllegalArgumentException("Illegal character in HTTP header name: " + trimmedName);
+            }
+        }
+        if (value != null) {
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if (c == '\r' || c == '\n' || c == '\0') {
+                    throw new IllegalArgumentException("Illegal control character in HTTP header value for " + trimmedName);
+                }
+            }
+        }
+    }
+
     private static Map<String, String> copyAndValidateHeaders(Map<String, String> headers) throws IOException {
         Map<String, String> copy = new LinkedHashMap<String, String>();
         if (headers != null) {

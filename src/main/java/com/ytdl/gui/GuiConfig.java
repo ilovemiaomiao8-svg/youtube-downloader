@@ -33,6 +33,8 @@ public final class GuiConfig {
     private String cookiesPath = "";
     private String ffmpegPath = "";
     private boolean overwrite = false;
+    private long directMaxDownBytesPerSec = 0L;
+    private boolean blockPrivateNet = false;
     private BtConfig bt = new BtConfig();
 
     public static File getDefaultConfigFile() {
@@ -63,6 +65,12 @@ public final class GuiConfig {
             }
             if (cliOverrides.isOverwrite()) {
                 cfg.setOverwrite(true);
+            }
+            if (cliOverrides.getLimitRateBytesPerSec() > 0L) {
+                cfg.setDirectMaxDownBytesPerSec(cliOverrides.getLimitRateBytesPerSec());
+            }
+            if (cliOverrides.isBlockPrivateNet()) {
+                cfg.setBlockPrivateNet(true);
             }
             if (cliOverrides.getBtProxy() != null && !cliOverrides.getBtProxy().trim().isEmpty()) {
                 cfg.getBt().setBtProxyUrl(cliOverrides.getBtProxy().trim());
@@ -149,6 +157,9 @@ public final class GuiConfig {
         if (ffmpegPath == null) {
             ffmpegPath = "";
         }
+        if (directMaxDownBytesPerSec < 0L) {
+            directMaxDownBytesPerSec = 0L;
+        }
         if (bt == null) {
             bt = new BtConfig();
         }
@@ -217,6 +228,22 @@ public final class GuiConfig {
 
     public void setOverwrite(boolean overwrite) {
         this.overwrite = overwrite;
+    }
+
+    public long getDirectMaxDownBytesPerSec() {
+        return directMaxDownBytesPerSec;
+    }
+
+    public void setDirectMaxDownBytesPerSec(long directMaxDownBytesPerSec) {
+        this.directMaxDownBytesPerSec = Math.max(0L, directMaxDownBytesPerSec);
+    }
+
+    public boolean isBlockPrivateNet() {
+        return blockPrivateNet;
+    }
+
+    public void setBlockPrivateNet(boolean blockPrivateNet) {
+        this.blockPrivateNet = blockPrivateNet;
     }
 
     public BtConfig getBt() {

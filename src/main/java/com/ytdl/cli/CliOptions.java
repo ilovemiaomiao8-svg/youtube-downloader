@@ -2,13 +2,18 @@ package com.ytdl.cli;
 
 import com.ytdl.bt.BtConfig;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
- * Parsed command-line options for the video & BitTorrent downloader CLI.
+ * Parsed command-line options for the video, BitTorrent, and direct file downloader CLI.
  */
 public final class CliOptions {
 
     private String url;
     private String outputPath = "downloads";
+    private boolean outputPathExplicit;
     private String quality = "best";
     private String formatSpec;
     private boolean listFormats;
@@ -22,6 +27,15 @@ public final class CliOptions {
     private boolean showHelp;
     private boolean showVersion;
     private boolean gui;
+
+    // Direct HTTP/HTTPS file download options
+    private final Map<String, String> customHeaders = new LinkedHashMap<String, String>();
+    private boolean direct;
+    private boolean resume = true;
+    private long limitRateBytesPerSec;
+    private String checksum;
+    private boolean autoBt;
+    private boolean blockPrivateNet;
 
     // BitTorrent & Torrent Search CLI options
     private String searchQuery;
@@ -48,6 +62,11 @@ public final class CliOptions {
 
     public void setOutputPath(String outputPath) {
         this.outputPath = outputPath;
+        this.outputPathExplicit = true;
+    }
+
+    public boolean isOutputPathExplicit() {
+        return outputPathExplicit;
     }
 
     public String getQuality() {
@@ -224,6 +243,75 @@ public final class CliOptions {
 
     public void setBtPort(int btPort) {
         this.btPort = btPort;
+    }
+
+    public Map<String, String> getCustomHeaders() {
+        return Collections.unmodifiableMap(customHeaders);
+    }
+
+    public void addCustomHeader(String name, String value) {
+        if (name != null && value != null) {
+            // Replace any existing header matching case-insensitively to avoid duplicates
+            String existingKey = null;
+            for (String k : customHeaders.keySet()) {
+                if (k.equalsIgnoreCase(name)) {
+                    existingKey = k;
+                    break;
+                }
+            }
+            if (existingKey != null && !existingKey.equals(name)) {
+                customHeaders.remove(existingKey);
+            }
+            customHeaders.put(name, value);
+        }
+    }
+
+    public boolean isDirect() {
+        return direct;
+    }
+
+    public void setDirect(boolean direct) {
+        this.direct = direct;
+    }
+
+    public boolean isResume() {
+        return resume;
+    }
+
+    public void setResume(boolean resume) {
+        this.resume = resume;
+    }
+
+    public long getLimitRateBytesPerSec() {
+        return limitRateBytesPerSec;
+    }
+
+    public void setLimitRateBytesPerSec(long limitRateBytesPerSec) {
+        this.limitRateBytesPerSec = Math.max(0L, limitRateBytesPerSec);
+    }
+
+    public String getChecksum() {
+        return checksum;
+    }
+
+    public void setChecksum(String checksum) {
+        this.checksum = checksum;
+    }
+
+    public boolean isAutoBt() {
+        return autoBt;
+    }
+
+    public void setAutoBt(boolean autoBt) {
+        this.autoBt = autoBt;
+    }
+
+    public boolean isBlockPrivateNet() {
+        return blockPrivateNet;
+    }
+
+    public void setBlockPrivateNet(boolean blockPrivateNet) {
+        this.blockPrivateNet = blockPrivateNet;
     }
 
     public BtConfig toBtConfig() {

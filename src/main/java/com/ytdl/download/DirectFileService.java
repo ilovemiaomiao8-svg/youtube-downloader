@@ -190,10 +190,18 @@ public final class DirectFileService {
                 ? request.getGlobalRateLimiter()
                 : this.globalRateLimiter;
 
+        String resolvedLabel = request.getLabel();
+        if (resolvedLabel == null
+                || (request.getOutputFile() != null
+                && resolvedLabel.equals(request.getOutputFile().getName())
+                && !resolved.getTargetFile().equals(request.getOutputFile()))) {
+            resolvedLabel = resolved.getTargetFile().getName();
+        }
+
         DirectDownloadRequest effectiveRequest = request.toBuilder()
                 .outputFile(resolved.getTargetFile())
                 .metadata(metadata)
-                .label(request.getLabel() != null ? request.getLabel() : resolved.getTargetFile().getName())
+                .label(resolvedLabel)
                 .globalRateLimiter(effectiveGlobal)
                 .build();
 

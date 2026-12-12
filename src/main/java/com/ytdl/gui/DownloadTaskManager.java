@@ -6,10 +6,21 @@ import com.ytdl.bt.BtEngine;
 import com.ytdl.bt.BtInputParser;
 import com.ytdl.bt.BtProgress;
 import com.ytdl.bt.TorrentMetadata;
+import com.ytdl.download.ChecksumMismatchException;
+import com.ytdl.download.ConflictPolicy;
+import com.ytdl.download.DirectDownloadRequest;
+import com.ytdl.download.DirectFileService;
+import com.ytdl.download.DownloadAuthExpiredException;
 import com.ytdl.download.DownloadCancelledException;
 import com.ytdl.download.DownloadControl;
 import com.ytdl.download.DownloadPausedException;
+import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.ProgressListener;
+import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.net.DirectFileMetadata;
+import com.ytdl.net.HttpHelper;
+import com.ytdl.net.HttpStatusException;
+import com.ytdl.net.InputClassifier;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.FormatSelector;
 import com.ytdl.youtube.VideoInfo;
@@ -19,7 +30,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +44,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -39,6 +55,7 @@ import java.util.function.Consumer;
 public final class DownloadTaskManager {
 
     private static final long CACHED_INFO_MAX_AGE_MS = 25L * 60L * 1000L; // 25 minutes
+    private static final int MAX_DIRECT_TASKS_PER_HOST = 8;
 
     public interface TaskListener {
         void onTaskListChanged();
@@ -51,6 +68,8 @@ public final class DownloadTaskManager {
     private final GuiConfig config;
     private final TaskStore taskStore;
     private final BtEngine btEngine;
+    private final TokenBucketRateLimiter globalDirectRateLimiter;
+    private final ConcurrentHashMap<String, Semaphore> hostSemaphores = new ConcurrentHashMap<String, Semaphore>();
     private final CopyOnWriteArrayList<DownloadTask> tasks = new CopyOnWriteArrayList<DownloadTask>();
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<String, Future<?>>();
     private final CopyOnWriteArrayList<TaskListener> listeners = new CopyOnWriteArrayList<TaskListener>();
@@ -62,6 +81,7 @@ public final class DownloadTaskManager {
         this.config = config;
         this.taskStore = taskStore != null ? taskStore : new TaskStore();
         this.btEngine = new BtEngine(config.getBt());
+        this.globalDirectRateLimiter = new TokenBucketRateLimiter(config.getDirectMaxDownBytesPerSec());
         this.currentPoolSize = config.getMaxConcurrentTasks();
         this.workerPool = createPool(currentPoolSize);
         List<DownloadTask> restored = this.taskStore.loadTasks();
@@ -94,6 +114,7 @@ public final class DownloadTaskManager {
     public synchronized void applyConfigChanges() {
         config.save();
         btEngine.applyConfig(config.getBt());
+        globalDirectRateLimiter.setRateBytesPerSec(config.getDirectMaxDownBytesPerSec());
         int desired = config.getMaxConcurrentTasks();
         if (desired != currentPoolSize) {
             ExecutorService oldPool = workerPool;
@@ -103,9 +124,32 @@ public final class DownloadTaskManager {
         }
     }
 
+    public void setGlobalDirectRateLimitBytesPerSec(long bytesPerSec) {
+        long clamped = Math.max(0L, bytesPerSec);
+        config.setDirectMaxDownBytesPerSec(clamped);
+        globalDirectRateLimiter.setRateBytesPerSec(clamped);
+    }
+
     public TorrentMetadata fetchBtMetadata(String rawInput) throws IOException {
         DownloadService svc = createService();
         return btEngine.fetchMetadata(rawInput, svc.getHttpHelper(), 45);
+    }
+
+    public DirectFileMetadata probeDirect(String url, Map<String, String> headers) throws IOException {
+        DirectFileService directService = createDirectService();
+        return directService.probe(url, headers, resolveCookiePath());
+    }
+
+    private DirectFileService createDirectService() {
+        HttpHelper http = new HttpHelper(config.resolveProxyConfig())
+                .withCookieFile(resolveCookiePath())
+                .withBlockPrivateNet(config.isBlockPrivateNet());
+        return new DirectFileService(http, config.getThreads(), -1L, globalDirectRateLimiter);
+    }
+
+    private Path resolveCookiePath() {
+        String raw = config.getCookiesPath();
+        return (raw != null && !raw.trim().isEmpty()) ? Paths.get(raw.trim()) : null;
     }
 
     public DownloadService createService() throws IOException {
@@ -122,24 +166,35 @@ public final class DownloadTaskManager {
 
     /**
      * Adds a new task to the queue and starts it immediately (up to maxConcurrentTasks).
+     * Automatically routes BitTorrent and generic HTTP/HTTPS direct URLs via {@link InputClassifier}.
      */
     public DownloadTask enqueue(String url,
                                 VideoInfo parsedInfo,
                                 String quality,
                                 String formatSpec,
                                 String outputDir) {
-        if (BtInputParser.isBtInput(url)) {
-            return enqueueBt(url, null, null, outputDir);
+        InputClassifier.Result classified = InputClassifier.classify(url);
+        if (classified.getType() == InputClassifier.InputType.BITTORRENT) {
+            return enqueueBt(classified.getNormalizedInput(), null, null, outputDir);
         }
-        String platform = BilibiliUrlParser.isBilibiliInput(url) ? "Bilibili" : "YouTube";
-        String title = parsedInfo != null ? parsedInfo.getTitle() : url;
+        if (classified.getType() == InputClassifier.InputType.DIRECT_HTTP) {
+            return enqueueDirect(classified.getNormalizedInput(), null, null, null, null, outputDir);
+        }
+        String normalizedUrl = (classified.getNormalizedInput() != null && !classified.getNormalizedInput().isEmpty())
+                ? classified.getNormalizedInput()
+                : url;
+        String platform = (classified.getType() == InputClassifier.InputType.BILIBILI
+                || BilibiliUrlParser.isBilibiliInput(normalizedUrl))
+                ? "Bilibili"
+                : "YouTube";
+        String title = parsedInfo != null ? parsedInfo.getTitle() : normalizedUrl;
         String author = parsedInfo != null ? parsedInfo.getAuthor() : "";
         String dir = (outputDir != null && !outputDir.trim().isEmpty()) ? outputDir.trim() : config.getOutputDir();
         String formatSummary = (formatSpec != null && !formatSpec.trim().isEmpty())
                 ? ("itag " + formatSpec.trim())
                 : (quality != null ? quality : "best");
 
-        DownloadTask task = new DownloadTask(url, title, author, platform, quality, formatSpec, formatSummary, dir, null);
+        DownloadTask task = new DownloadTask(normalizedUrl, title, author, platform, quality, formatSpec, formatSummary, dir, null);
         if (parsedInfo != null) {
             task.setCachedInfo(parsedInfo);
         }
@@ -149,6 +204,95 @@ public final class DownloadTaskManager {
         fireTaskListChanged();
         submitTask(task);
         return task;
+    }
+
+    /**
+     * Adds a generic HTTP/HTTPS direct file download task to the queue.
+     */
+    public DownloadTask enqueueDirect(String url,
+                                      DirectFileMetadata parsedMeta,
+                                      String customFilename,
+                                      Map<String, String> customHeaders,
+                                      String expectedChecksum,
+                                      String outputDir) {
+        String normalizedUrl = InputClassifier.cleanInput(url);
+        String dir = (outputDir != null && !outputDir.trim().isEmpty()) ? outputDir.trim() : config.getOutputDir();
+        String title;
+        if (customFilename != null && !customFilename.trim().isEmpty()) {
+            title = customFilename.trim();
+        } else if (parsedMeta != null && parsedMeta.getSuggestedFilename() != null && !parsedMeta.getSuggestedFilename().isEmpty()) {
+            title = parsedMeta.getSuggestedFilename();
+        } else {
+            title = extractFallbackDisplayName(normalizedUrl);
+        }
+
+        String host = extractHost(parsedMeta != null ? parsedMeta.getFinalUrl() : normalizedUrl);
+        String summary = buildDirectSummary(parsedMeta);
+
+        DownloadTask task = new DownloadTask(
+                normalizedUrl,
+                title,
+                host != null ? host : "HTTP",
+                "HTTP",
+                "direct",
+                null,
+                summary,
+                dir,
+                null
+        );
+        task.setSourceType(DownloadTask.SourceType.DIRECT);
+        task.setPreferredFilename(customFilename);
+        task.setCustomHeaders(customHeaders);
+        task.setExpectedChecksum(expectedChecksum);
+        if (parsedMeta != null) {
+            applyDirectMetadataToTask(task, parsedMeta);
+        }
+
+        tasks.add(0, task);
+        persistTasks();
+        fireTaskListChanged();
+        fireLog("已加入直链文件任务: " + title);
+        submitTask(task);
+        return task;
+    }
+
+    /**
+     * Verifies and updates an expired/broken direct file URL against existing {@code .part} /
+     * {@code .part.meta} checkpoint files, then resumes the task automatically.
+     */
+    public DirectFileMetadata refreshDirectUrl(DownloadTask task, String newUrl) throws IOException {
+        if (task == null || !task.isDirectTask()) {
+            throw new IllegalArgumentException("仅支持为普通文件直链任务更新下载链接");
+        }
+        String cleaned = InputClassifier.cleanInput(newUrl);
+        InputClassifier.Result classified = InputClassifier.classify(cleaned, true);
+        if (classified.getType() != InputClassifier.InputType.DIRECT_HTTP) {
+            throw new IllegalArgumentException("请输入有效的 HTTP/HTTPS 下载链接");
+        }
+        String normalizedNewUrl = classified.getNormalizedInput();
+
+        DirectFileService directService = createDirectService();
+        Path cookiePath = resolveCookiePath();
+        DirectFileMetadata meta;
+        File targetFile = (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty())
+                ? new File(task.getTargetFilePath())
+                : null;
+        File partFile = targetFile != null ? new File(targetFile.getAbsolutePath() + ".part") : null;
+        if (partFile != null && partFile.isFile()) {
+            meta = directService.verifyAndRefreshExpiredUrl(targetFile, normalizedNewUrl, task.getCustomHeaders(), cookiePath);
+        } else {
+            meta = directService.probe(normalizedNewUrl, task.getCustomHeaders(), cookiePath);
+        }
+
+        task.setUrl(normalizedNewUrl);
+        applyDirectMetadataToTask(task, meta);
+        task.setAuthExpired(false);
+        task.setErrorMessage(null);
+        persistTasks();
+        fireTaskUpdated(task);
+        fireLog("已验证并更新直链地址，准备续传: " + task.getTitle());
+        resumeTask(task);
+        return meta;
     }
 
     /**
@@ -284,6 +428,11 @@ public final class DownloadTaskManager {
             if (deletePartialFiles && task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
                 BtEngine.deleteDownloadedTarget(new File(task.getTargetFilePath()));
             }
+        } else if (task.isDirectTask()) {
+            if (deletePartialFiles && task.getStatus() != DownloadTask.Status.COMPLETED
+                    && task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
+                DirectFileService.cleanupResumeFiles(new File(task.getTargetFilePath()));
+            }
         } else if (deletePartialFiles && task.getStatus() != DownloadTask.Status.COMPLETED && task.getTargetFilePath() != null) {
             DownloadService.cleanupResumableArtifacts(new File(task.getTargetFilePath()));
         }
@@ -332,6 +481,12 @@ public final class DownloadTaskManager {
                 task.getControl().pause();
             }
         }
+        workerPool.shutdown();
+        try {
+            workerPool.awaitTermination(1500L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
         persistTasks();
         workerPool.shutdownNow();
         btEngine.shutdown();
@@ -345,6 +500,10 @@ public final class DownloadTaskManager {
     private void executeTask(final DownloadTask task) {
         if (task.isBtTask()) {
             executeBtTask(task);
+            return;
+        }
+        if (task.isDirectTask()) {
+            executeDirectTask(task);
             return;
         }
         final DownloadControl control = task.getControl();
@@ -630,6 +789,280 @@ public final class DownloadTaskManager {
         }
     }
 
+    private void executeDirectTask(final DownloadTask task) {
+        final DownloadControl control = task.getControl();
+        Semaphore hostPermit = null;
+        boolean permitAcquired = false;
+        try {
+            if (control.isCancelled()) {
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+
+            String host = extractHost(task.getFinalUrl() != null ? task.getFinalUrl() : task.getUrl());
+            if (host != null && !host.isEmpty()) {
+                hostPermit = hostSemaphores.computeIfAbsent(host, k -> new Semaphore(MAX_DIRECT_TASKS_PER_HOST, true));
+                hostPermit.acquire();
+                permitAcquired = true;
+            }
+
+            if (control.isCancelled()) {
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+
+            DirectFileService directService = createDirectService();
+            Path cookiePath = resolveCookiePath();
+
+            // 1. Probe metadata if not yet cached
+            DirectFileMetadata meta = task.getCachedDirectMetadata();
+            if (meta == null) {
+                task.setStatus(DownloadTask.Status.PARSING);
+                task.setStageLabel(task.getDownloadedBytes() > 0 ? "校验远端文件以断点续传..." : "正在探测文件元信息...");
+                fireTaskUpdated(task);
+
+                meta = directService.probe(task.getUrl(), task.getCustomHeaders(), cookiePath);
+                applyDirectMetadataToTask(task, meta);
+            }
+
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            if (control.isCancelled()) {
+                return;
+            }
+
+            // 2. Lock deterministic target file path so pause/resume always hits the same file
+            File targetFile;
+            if (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty()) {
+                targetFile = new File(task.getTargetFilePath());
+            } else {
+                ConflictPolicy initialPolicy = config.isOverwrite() ? ConflictPolicy.OVERWRITE : ConflictPolicy.AUTO_RENAME;
+                String desiredName = task.getPreferredFilename() != null
+                        ? task.getPreferredFilename()
+                        : meta.getSuggestedFilename();
+                DirectFileService.ResolvedTarget resolved = directService.resolveTargetInDirectory(
+                        Paths.get(task.getOutputDir()), desiredName, meta, initialPolicy);
+                targetFile = resolved.getTargetFile();
+                task.setTargetFilePath(targetFile.getAbsolutePath());
+                task.setTitle(targetFile.getName());
+                persistTasks();
+            }
+
+            if (meta.isKnownLength()) {
+                task.setTotalBytes(meta.getContentLength());
+            }
+            task.setAuthExpired(false);
+            task.setStatus(DownloadTask.Status.DOWNLOADING);
+            task.setStageLabel(meta.isSupportsRange() ? "多线程下载中" : "单流下载中");
+            fireTaskUpdated(task);
+
+            UnifiedTaskProgressListener progressListener = new UnifiedTaskProgressListener(
+                    task, false, meta.isKnownLength() ? meta.getContentLength() : -1L, 0L);
+
+            ConflictPolicy downloadPolicy = config.isOverwrite()
+                    ? ConflictPolicy.OVERWRITE
+                    : ConflictPolicy.RESUME_IF_MATCH;
+
+            DirectDownloadRequest request = DirectDownloadRequest.builder(task.getUrl(), targetFile)
+                    .metadata(meta)
+                    .label(targetFile.getName())
+                    .headers(task.getCustomHeaders())
+                    .cookieFile(cookiePath)
+                    .resumable(true)
+                    .conflictPolicy(downloadPolicy)
+                    .expectedChecksum(task.getExpectedChecksum())
+                    .globalRateLimiter(globalDirectRateLimiter)
+                    .build();
+
+            DirectFileService.DirectDownloadResult result = directService.download(request, progressListener, control);
+            File completed = result.getOutputFile();
+            long finalSize = completed.isFile() ? completed.length() : result.getBytesDownloaded();
+
+            task.setTargetFilePath(completed.getAbsolutePath());
+            task.setTitle(completed.getName());
+            task.setDownloadedBytes(finalSize);
+            task.setTotalBytes(finalSize);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(0);
+            task.setErrorMessage(null);
+            task.setAuthExpired(false);
+            task.setStatus(DownloadTask.Status.COMPLETED);
+            task.setStageLabel("下载完成 (" + FormatUtils.formatBytes(finalSize) + ")");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("直链文件下载完成: " + completed.getAbsolutePath());
+
+        } catch (DownloadAuthExpiredException e) {
+            markDirectAuthExpired(task, e.getStatusCode(), e.getMessage());
+        } catch (HttpStatusException e) {
+            if (e.getStatusCode() == 401 || e.getStatusCode() == 403) {
+                markDirectAuthExpired(task, e.getStatusCode(), e.getMessage());
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            if (control.isCancelled()) {
+                return;
+            }
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            String msg = e.getMessage() != null ? e.getMessage() : ("HTTP " + e.getStatusCode());
+            task.setErrorMessage(msg);
+            task.setStageLabel("HTTP " + e.getStatusCode() + " 失败（可重试或更新链接）");
+            task.setCachedDirectMetadata(null);
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("直链任务 HTTP 错误 [" + task.getTitle() + "]: " + msg);
+        } catch (DownloadPausedException e) {
+            markPaused(task);
+        } catch (DownloadCancelledException e) {
+            fireLog("直链任务已取消: " + task.getTitle());
+        } catch (ChecksumMismatchException e) {
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            String msg = "文件校验失败（已保留 .part 文件）: " + e.getMessage();
+            task.setErrorMessage(msg);
+            task.setStageLabel("校验失败");
+            task.setCachedDirectMetadata(null);
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("直链任务校验失败 [" + task.getTitle() + "]: " + e.getMessage());
+        } catch (InsufficientDiskSpaceException e) {
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            task.setErrorMessage("磁盘空间不足: " + e.getMessage());
+            task.setStageLabel("磁盘空间不足");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("直链任务磁盘空间不足 [" + task.getTitle() + "]: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (control.isPaused()) {
+                markPaused(task);
+            }
+        } catch (Exception e) {
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            if (control.isCancelled()) {
+                return;
+            }
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            task.setErrorMessage(msg);
+            task.setStageLabel("下载失败（可点击重试或更新链接）");
+            task.setCachedDirectMetadata(null);
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("直链任务失败 [" + task.getTitle() + "]: " + msg);
+        } finally {
+            if (permitAcquired && hostPermit != null) {
+                hostPermit.release();
+            }
+            runningFutures.remove(task.getId());
+        }
+    }
+
+    private static void applyDirectMetadataToTask(DownloadTask task, DirectFileMetadata meta) {
+        if (task == null || meta == null) {
+            return;
+        }
+        task.setCachedDirectMetadata(meta);
+        task.setFinalUrl(meta.getFinalUrl());
+        task.setContentType(meta.getContentType());
+        task.setEtag(meta.getEtag());
+        task.setLastModified(meta.getLastModified());
+        task.setSupportsRange(meta.isSupportsRange());
+        if (meta.isKnownLength()) {
+            task.setTotalBytes(meta.getContentLength());
+        }
+        if (task.getPreferredFilename() == null
+                && meta.getSuggestedFilename() != null && !meta.getSuggestedFilename().isEmpty()
+                && (task.getTitle() == null || task.getTitle().equals(task.getUrl()) || "download".equals(task.getTitle()))) {
+            task.setTitle(meta.getSuggestedFilename());
+        }
+        String host = extractHost(meta.getFinalUrl() != null ? meta.getFinalUrl() : meta.getSourceUrl());
+        if (host != null && !host.isEmpty()) {
+            task.setAuthor(host);
+        }
+        task.setFormatSummary(buildDirectSummary(meta));
+    }
+
+    private static String buildDirectSummary(DirectFileMetadata meta) {
+        if (meta == null) {
+            return "直链文件";
+        }
+        String ext = "";
+        String name = meta.getSuggestedFilename();
+        if (name != null) {
+            int dot = name.lastIndexOf('.');
+            if (dot > 0 && dot < name.length() - 1) {
+                String cand = name.substring(dot + 1).toUpperCase(Locale.ROOT);
+                if (cand.length() <= 8) {
+                    ext = cand;
+                }
+            }
+        }
+        String mode = meta.isSupportsRange() ? "多线程" : "单流";
+        return ext.isEmpty() ? ("直链 · " + mode) : (ext + " · " + mode);
+    }
+
+    private static String extractHost(String url) {
+        if (url == null || url.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            String host = URI.create(url.trim()).getHost();
+            return host != null ? host.toLowerCase(Locale.ROOT) : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String extractFallbackDisplayName(String url) {
+        try {
+            String path = URI.create(url).getPath();
+            if (path != null && !path.isEmpty() && !"/".equals(path)) {
+                int slash = path.lastIndexOf('/');
+                String last = slash >= 0 ? path.substring(slash + 1) : path;
+                if (!last.trim().isEmpty()) {
+                    return last.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return url;
+    }
+
+    private void markDirectAuthExpired(DownloadTask task, int statusCode, String message) {
+        task.setAuthExpired(true);
+        task.setStatus(DownloadTask.Status.PAUSED);
+        task.setSpeedBytesPerSec(0);
+        task.setEtaSeconds(-1);
+        task.setErrorMessage(message);
+        task.setStageLabel("链接/鉴权已过期 (HTTP " + statusCode + ")，请点击「更新链接」续传");
+        task.setCachedDirectMetadata(null);
+        persistTasks();
+        fireTaskUpdated(task);
+        fireLog("直链任务鉴权过期（已保留断点）[" + task.getTitle() + "]: " + message);
+    }
+
     private void markPaused(DownloadTask task) {
         task.setStatus(DownloadTask.Status.PAUSED);
         task.setSpeedBytesPerSec(0);
@@ -754,6 +1187,35 @@ public final class DownloadTaskManager {
             task.setDownloadedBytes(combinedDownloaded);
             if (combinedTotal > 0) {
                 task.setTotalBytes(combinedTotal);
+            }
+            fireTaskUpdated(task);
+        }
+
+        @Override
+        public synchronized void onStage(String label, String stage) {
+            if (stage == null || stage.isEmpty()) {
+                return;
+            }
+            switch (stage) {
+                case "VERIFYING":
+                    task.setStageLabel("正在校验文件完整性...");
+                    task.setSpeedBytesPerSec(0);
+                    task.setEtaSeconds(-1);
+                    break;
+                case "REMOTE_CHANGED":
+                    task.setStageLabel("远端文件已变更，重新下载...");
+                    break;
+                case "FALLBACK_SINGLE_STREAM":
+                    task.setStageLabel("不支持分片，切换单流下载...");
+                    break;
+                case "RATE_LIMITED":
+                    task.setStageLabel("触发服务端限流 (429)，自动退避中...");
+                    break;
+                case "RECONNECTING":
+                    task.setStageLabel("连接停滞，正在重连...");
+                    break;
+                default:
+                    return;
             }
             fireTaskUpdated(task);
         }

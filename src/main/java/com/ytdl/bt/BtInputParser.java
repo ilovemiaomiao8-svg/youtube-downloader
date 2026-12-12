@@ -253,20 +253,24 @@ public final class BtInputParser {
         return sb.toString();
     }
 
-    private static boolean isRemoteTorrentUrl(String url) {
+    public static boolean isRemoteTorrentUrl(String url) {
+        if (url == null || url.trim().isEmpty()) {
+            return false;
+        }
         try {
-            URI uri = URI.create(url);
+            URI uri = URI.create(url.trim());
             String path = uri.getPath();
             if (path != null && path.toLowerCase(Locale.ROOT).endsWith(".torrent")) {
                 return true;
             }
-            String query = uri.getQuery();
-            if (query != null && query.toLowerCase(Locale.ROOT).contains(".torrent")) {
-                return true;
-            }
+            return false;
         } catch (Exception ignored) {
+            // Fallback only when URI parsing fails and there is no query string
+            String lower = url.trim().toLowerCase(Locale.ROOT);
+            int q = lower.indexOf('?');
+            String pathPart = q >= 0 ? lower.substring(0, q) : lower;
+            return pathPart.endsWith(".torrent");
         }
-        return url.toLowerCase(Locale.ROOT).endsWith(".torrent");
     }
 
     private static String extractFilenameFromUrl(String url) {

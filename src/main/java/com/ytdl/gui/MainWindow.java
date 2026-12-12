@@ -2,10 +2,13 @@ package com.ytdl.gui;
 
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliSessionStore;
-import com.ytdl.bt.BtInputParser;
 import com.ytdl.bt.TorrentMetadata;
 import com.ytdl.cli.CliOptions;
 import com.ytdl.cli.CliParser;
+import com.ytdl.download.ChecksumVerifier;
+import com.ytdl.net.DirectFileMetadata;
+import com.ytdl.net.HttpHelper;
+import com.ytdl.net.InputClassifier;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.VideoInfo;
 
@@ -31,6 +34,7 @@ import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
@@ -109,14 +113,22 @@ public final class MainWindow extends JFrame {
     private final Theme.ModernButton parseBtn;
     private final Theme.ModernButton quickDownloadBtn;
     private final JComboBox<String> qualityCombo;
+    private final Theme.ModernButton directModeBtn;
     private final Theme.ModernButton customFmtBtn;
     private final Theme.ModernButton outputDirChipBtn;
 
     private final Theme.RoundedCardPanel previewCard;
     private final JLabel previewTitleLabel;
     private final JLabel previewMetaLabel;
+    private final Theme.ModernButton parseAsBtBtn;
+    private final JPanel directOptionsPanel;
+    private final Theme.PlaceholderTextField directFilenameField;
+    private final Theme.PlaceholderTextField directChecksumField;
+    private final Theme.PlaceholderTextField directRefererField;
+    private final Theme.PlaceholderTextField directHeadersField;
     private final JPanel biliNoticeBar;
     private final JLabel biliNoticeLabel;
+    private final Theme.ModernButton noticeLoginBtn;
 
     private final JPanel taskListContainer;
     private final Map<String, TaskCardPanel> cardMap = new LinkedHashMap<String, TaskCardPanel>();
@@ -129,9 +141,11 @@ public final class MainWindow extends JFrame {
 
     private volatile VideoInfo currentParsedInfo;
     private volatile TorrentMetadata currentParsedTorrent;
+    private volatile DirectFileMetadata currentParsedDirect;
     private volatile String currentParsedUrl;
     private volatile String customFormatSpec;
     private volatile String customBtFilesSpec;
+    private volatile boolean forceDirectMode;
     private final Timer uiRefreshTimer;
 
     public MainWindow(CliOptions initialCliOptions) {
@@ -336,7 +350,7 @@ public final class MainWindow extends JFrame {
         composerCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 114));
 
         // Composer input line (borderless inside card)
-        urlField = new Theme.PlaceholderTextField("粘贴 YouTube / Bilibili 链接、磁力链接、InfoHash 或拖入 .torrent 文件，按 Enter 解析...");
+        urlField = new Theme.PlaceholderTextField("粘贴 YouTube / Bilibili 链接、任意 HTTP/HTTPS 文件直链、磁力链接或拖入 .torrent 文件，按 Enter 解析...");
         urlField.setFont(Theme.FONT_BODY);
         urlField.setForeground(Theme.TEXT_PRIMARY);
         urlField.setBackground(Theme.BG_CARD);
@@ -382,6 +396,14 @@ public final class MainWindow extends JFrame {
         customFmtBtn.setMargin(new Insets(5, 10, 5, 10));
         customFmtBtn.addActionListener(e -> openFormatPicker());
 
+        directModeBtn = Theme.ModernButton.subtlePill("自动识别");
+        directModeBtn.setMargin(new Insets(5, 10, 5, 10));
+        directModeBtn.setToolTipText("切换链接识别模式：自动识别（视频/BT/文件直链）或强制按 HTTP 普通文件直链下载");
+        directModeBtn.addActionListener(e -> {
+            forceDirectMode = !forceDirectMode;
+            updateDirectModeButton();
+        });
+
         Theme.ModernButton openTorrentBtn = Theme.ModernButton.subtlePill("打开 .torrent");
         openTorrentBtn.setIcon(Icons.torrent(13, Theme.PILL_VIOLET_FG));
         openTorrentBtn.setIconTextGap(6);
@@ -396,6 +418,7 @@ public final class MainWindow extends JFrame {
         refreshOutputDirChip();
 
         composerLeft.add(qualityCombo);
+        composerLeft.add(directModeBtn);
         composerLeft.add(customFmtBtn);
         composerLeft.add(openTorrentBtn);
         composerLeft.add(outputDirChipBtn);
@@ -456,6 +479,22 @@ public final class MainWindow extends JFrame {
         JPanel previewBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         previewBtns.setOpaque(false);
 
+        parseAsBtBtn = Theme.ModernButton.secondary("解析为 BT 种子");
+        parseAsBtBtn.setFont(Theme.FONT_SMALL_BOLD);
+        parseAsBtBtn.setMargin(new Insets(6, 12, 6, 12));
+        parseAsBtBtn.setVisible(false);
+        parseAsBtBtn.addActionListener(e -> {
+            if (currentParsedDirect != null) {
+                String btUrl = currentParsedDirect.getFinalUrl() != null
+                        ? currentParsedDirect.getFinalUrl()
+                        : currentParsedUrl;
+                forceDirectMode = false;
+                updateDirectModeButton();
+                urlField.setText(btUrl);
+                parseDirectAsBt(btUrl);
+            }
+        });
+
         Theme.ModernButton enqueueBtn = Theme.ModernButton.primary("加入下载队列");
         enqueueBtn.setFont(Theme.FONT_SMALL_BOLD);
         enqueueBtn.setMargin(new Insets(6, 14, 6, 14));
@@ -464,14 +503,36 @@ public final class MainWindow extends JFrame {
         Theme.ModernButton closePreviewBtn = Theme.ModernButton.ghost("收起");
         closePreviewBtn.addActionListener(e -> previewCard.setVisible(false));
 
+        previewBtns.add(parseAsBtBtn);
         previewBtns.add(enqueueBtn);
         previewBtns.add(closePreviewBtn);
 
         previewMain.add(previewText, BorderLayout.CENTER);
         previewMain.add(previewBtns, BorderLayout.EAST);
-        previewCard.add(previewMain, BorderLayout.CENTER);
 
-        // Optional Bilibili HD notice strip
+        // Inline Direct File editable filename & optional headers/checksum panel
+        directOptionsPanel = new JPanel(new GridLayout(2, 2, 10, 8));
+        directOptionsPanel.setOpaque(false);
+        directOptionsPanel.setBorder(BorderFactory.createEmptyBorder(8, 0, 2, 0));
+        directOptionsPanel.setVisible(false);
+
+        directFilenameField = createDirectOptionField("保存文件名（留空使用推荐文件名）");
+        directChecksumField = createDirectOptionField("可选校验码，如 sha256:... 或 md5:...");
+        directRefererField = createDirectOptionField("可选 Referer（防盗链来源页）");
+        directHeadersField = createDirectOptionField("可选自定义 Headers（用分号分隔，如 Authorization: Bearer ...）");
+
+        directOptionsPanel.add(directFilenameField);
+        directOptionsPanel.add(directChecksumField);
+        directOptionsPanel.add(directRefererField);
+        directOptionsPanel.add(directHeadersField);
+
+        JPanel previewBody = new JPanel(new BorderLayout(0, 4));
+        previewBody.setOpaque(false);
+        previewBody.add(previewMain, BorderLayout.NORTH);
+        previewBody.add(directOptionsPanel, BorderLayout.CENTER);
+        previewCard.add(previewBody, BorderLayout.CENTER);
+
+        // Optional Bilibili HD / Direct HTML warning notice strip
         biliNoticeBar = new JPanel(new BorderLayout(10, 0));
         biliNoticeBar.setOpaque(true);
         biliNoticeBar.setBackground(Theme.PILL_AMBER_BG);
@@ -483,7 +544,7 @@ public final class MainWindow extends JFrame {
         biliNoticeLabel.setFont(Theme.FONT_SMALL);
         biliNoticeLabel.setForeground(Theme.PILL_AMBER_FG);
 
-        Theme.ModernButton noticeLoginBtn = Theme.ModernButton.secondary("扫码解锁高清");
+        noticeLoginBtn = Theme.ModernButton.secondary("扫码解锁高清");
         noticeLoginBtn.addActionListener(e -> openBilibiliQrLoginAndRefresh());
 
         biliNoticeBar.add(biliNoticeLabel, BorderLayout.CENTER);
@@ -716,28 +777,75 @@ public final class MainWindow extends JFrame {
         }
     }
 
+    private static Theme.PlaceholderTextField createDirectOptionField(String placeholder) {
+        Theme.PlaceholderTextField f = new Theme.PlaceholderTextField(placeholder);
+        f.setFont(Theme.FONT_SMALL);
+        f.setForeground(Theme.TEXT_PRIMARY);
+        f.setBackground(Theme.BG_INPUT);
+        f.setCaretColor(Theme.ACCENT_BLUE);
+        f.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true),
+                BorderFactory.createEmptyBorder(5, 8, 5, 8)
+        ));
+        return f;
+    }
+
+    private void updateDirectModeButton() {
+        if (forceDirectMode) {
+            directModeBtn.setText("强制直链");
+            directModeBtn.setPalette(new Color(0x0D, 0x2B, 0x35), new Color(0x11, 0x38, 0x45),
+                    Theme.ACCENT_CYAN, Theme.ACCENT_CYAN);
+        } else {
+            directModeBtn.setText("自动识别");
+            directModeBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+        }
+    }
+
     private void parseCurrentUrl() {
         final String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入 YouTube / Bilibili 视频链接，或磁力链接 / .torrent 路径 / InfoHash。",
+            JOptionPane.showMessageDialog(this, "请先输入 YouTube / Bilibili 视频链接、HTTP/HTTPS 文件直链，或磁力链接 / .torrent 路径 / InfoHash。",
                     "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
 
-        final boolean isBt = BtInputParser.isBtInput(rawUrl);
+        final InputClassifier.Result classified = InputClassifier.classify(rawUrl, forceDirectMode);
+        if (classified.getType() == InputClassifier.InputType.UNKNOWN) {
+            JOptionPane.showMessageDialog(this, "无法识别的输入格式（" + classified.getReason() + "）。\n请输入视频链接、HTTP/HTTPS 文件直链或磁力/.torrent 链接。",
+                    "输入无效", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (classified.getType() == InputClassifier.InputType.BATCH_LIST) {
+            JOptionPane.showMessageDialog(this, "检测到本地批量任务文本文件，请在命令行运行：\nytdl \"" + classified.getNormalizedInput() + "\"",
+                    "批量任务提示", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        final InputClassifier.InputType inputType = classified.getType();
+        final String normalizedUrl = classified.getNormalizedInput();
+
         parseBtn.setEnabled(false);
-        parseBtn.setText(isBt ? "解析种子..." : "解析中...");
+        if (inputType == InputClassifier.InputType.BITTORRENT) {
+            parseBtn.setText("解析种子...");
+            appendLog("开始解析 BT 种子: " + normalizedUrl);
+        } else if (inputType == InputClassifier.InputType.DIRECT_HTTP) {
+            parseBtn.setText("探测文件...");
+            appendLog("开始探测直链文件: " + normalizedUrl);
+        } else {
+            parseBtn.setText("解析中...");
+            appendLog("开始解析视频: " + normalizedUrl);
+        }
         quickDownloadBtn.setEnabled(false);
-        appendLog(isBt ? ("开始解析 BT 种子: " + rawUrl) : ("开始解析视频: " + rawUrl));
 
         Thread t = new Thread(() -> {
             try {
-                if (isBt) {
-                    TorrentMetadata meta = taskManager.fetchBtMetadata(rawUrl);
+                if (inputType == InputClassifier.InputType.BITTORRENT) {
+                    TorrentMetadata meta = taskManager.fetchBtMetadata(normalizedUrl);
                     SwingUtilities.invokeLater(() -> {
                         currentParsedInfo = null;
+                        currentParsedDirect = null;
                         currentParsedTorrent = meta;
-                        currentParsedUrl = rawUrl;
+                        currentParsedUrl = normalizedUrl;
                         customFormatSpec = null;
                         customBtFilesSpec = null;
                         updateCustomFormatButton();
@@ -748,13 +856,32 @@ public final class MainWindow extends JFrame {
                         appendLog("BT 种子解析成功: " + meta.getName() + " (" + meta.getNonPadFileCount()
                                 + " 个文件, " + FormatUtils.formatBytes(meta.getTotalSize()) + ")");
                     });
+                } else if (inputType == InputClassifier.InputType.DIRECT_HTTP) {
+                    DirectFileMetadata meta = taskManager.probeDirect(normalizedUrl, null);
+                    SwingUtilities.invokeLater(() -> {
+                        currentParsedInfo = null;
+                        currentParsedTorrent = null;
+                        currentParsedDirect = meta;
+                        currentParsedUrl = normalizedUrl;
+                        customFormatSpec = null;
+                        customBtFilesSpec = null;
+                        updateCustomFormatButton();
+                        showDirectPreview(meta);
+                        parseBtn.setEnabled(true);
+                        parseBtn.setText("解析");
+                        quickDownloadBtn.setEnabled(true);
+                        appendLog("直链文件探测成功: " + meta.getSuggestedFilename() + " ("
+                                + (meta.isKnownLength() ? FormatUtils.formatBytes(meta.getContentLength()) : "未知大小")
+                                + ", " + (meta.isSupportsRange() ? "支持断点续传" : "单流") + ")");
+                    });
                 } else {
                     DownloadService svc = taskManager.createService();
-                    VideoInfo info = svc.fetchInfoWithoutPrompt(rawUrl);
+                    VideoInfo info = svc.fetchInfoWithoutPrompt(normalizedUrl);
                     SwingUtilities.invokeLater(() -> {
                         currentParsedTorrent = null;
+                        currentParsedDirect = null;
                         currentParsedInfo = info;
-                        currentParsedUrl = rawUrl;
+                        currentParsedUrl = normalizedUrl;
                         customFormatSpec = null;
                         customBtFilesSpec = null;
                         updateCustomFormatButton();
@@ -781,6 +908,44 @@ public final class MainWindow extends JFrame {
         t.start();
     }
 
+    private void parseDirectAsBt(String btUrl) {
+        parseBtn.setEnabled(false);
+        parseBtn.setText("解析种子...");
+        quickDownloadBtn.setEnabled(false);
+        appendLog("按 BT 种子解析动态链接: " + btUrl);
+        Thread t = new Thread(() -> {
+            try {
+                TorrentMetadata meta = taskManager.fetchBtMetadata(btUrl);
+                SwingUtilities.invokeLater(() -> {
+                    currentParsedInfo = null;
+                    currentParsedDirect = null;
+                    currentParsedTorrent = meta;
+                    currentParsedUrl = btUrl;
+                    customFormatSpec = null;
+                    customBtFilesSpec = null;
+                    updateCustomFormatButton();
+                    showTorrentPreview(meta);
+                    parseBtn.setEnabled(true);
+                    parseBtn.setText("解析");
+                    quickDownloadBtn.setEnabled(true);
+                    appendLog("BT 种子解析成功: " + meta.getName());
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> {
+                    parseBtn.setEnabled(true);
+                    parseBtn.setText("解析");
+                    quickDownloadBtn.setEnabled(true);
+                    String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                    appendLog("解析种子失败: " + msg);
+                    JOptionPane.showMessageDialog(MainWindow.this, "解析种子失败:\n" + msg,
+                            "解析失败", JOptionPane.ERROR_MESSAGE);
+                });
+            }
+        }, "ytdl-gui-parse-bt");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void showTorrentPreview(TorrentMetadata meta) {
         previewTitleLabel.setText("[BT] " + meta.getName());
         String hashShort = meta.getInfoHashHex().length() > 16
@@ -791,7 +956,41 @@ public final class MainWindow extends JFrame {
                 + "   ·   分片: " + meta.getNumPieces()
                 + "   ·   Hash: " + hashShort;
         previewMetaLabel.setText(metaLine);
+        directOptionsPanel.setVisible(false);
+        parseAsBtBtn.setVisible(false);
         biliNoticeBar.setVisible(false);
+        previewCard.setVisible(true);
+        revalidate();
+        repaint();
+    }
+
+    private void showDirectPreview(DirectFileMetadata meta) {
+        String name = meta.getSuggestedFilename() != null ? meta.getSuggestedFilename() : "download";
+        previewTitleLabel.setText("[HTTP] " + name);
+        String sizeStr = meta.isKnownLength() ? FormatUtils.formatBytes(meta.getContentLength()) : "未知大小（流式）";
+        String mimeStr = meta.getContentType() != null ? meta.getContentType() : "application/octet-stream";
+        String rangeStr = meta.isSupportsRange() ? "支持多线程断点续传" : "仅支持单流下载";
+        String metaLine = "大小: " + sizeStr + "   ·   类型: " + mimeStr + "   ·   " + rangeStr;
+        if (meta.getServerDigest() != null) {
+            metaLine += "   ·   服务端校验: " + meta.getServerDigest();
+        }
+        previewMetaLabel.setText(metaLine);
+
+        directFilenameField.setText(name);
+        directChecksumField.setText("");
+        directRefererField.setText("");
+        directHeadersField.setText("");
+        directOptionsPanel.setVisible(true);
+        parseAsBtBtn.setVisible(meta.isTorrentContent());
+
+        if (meta.isHtmlWarning()) {
+            biliNoticeLabel.setText("注意：目标返回 HTML 网页（text/html），可能是登录/跳转页而非真实文件。可填写 Referer/Header 或配置 cookies.txt。");
+            noticeLoginBtn.setVisible(false);
+            biliNoticeBar.setVisible(true);
+        } else {
+            biliNoticeBar.setVisible(false);
+        }
+
         previewCard.setVisible(true);
         revalidate();
         repaint();
@@ -854,9 +1053,12 @@ public final class MainWindow extends JFrame {
                 + "   ·   播放: " + FormatUtils.formatCount(info.getViewCount())
                 + "   ·   可用流: " + info.getFormats().size() + " 个";
         previewMetaLabel.setText(meta);
+        directOptionsPanel.setVisible(false);
+        parseAsBtBtn.setVisible(false);
 
         if (info.isLoginRecommended() && info.getQualityNotice() != null) {
             biliNoticeLabel.setText(info.getQualityNotice());
+            noticeLoginBtn.setVisible(true);
             biliNoticeBar.setVisible(true);
         } else {
             biliNoticeBar.setVisible(false);
@@ -870,19 +1072,32 @@ public final class MainWindow extends JFrame {
     private void quickDownload() {
         String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入视频链接、磁力链接、InfoHash 或选择 .torrent 文件。",
+            JOptionPane.showMessageDialog(this, "请先输入视频链接、HTTP/HTTPS 文件直链、磁力链接、InfoHash 或选择 .torrent 文件。",
                     "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        if (BtInputParser.isBtInput(rawUrl)) {
-            TorrentMetadata matchedMeta = rawUrl.equals(currentParsedUrl) ? currentParsedTorrent : null;
+        InputClassifier.Result classified = InputClassifier.classify(rawUrl, forceDirectMode);
+        if (classified.getType() == InputClassifier.InputType.UNKNOWN) {
+            JOptionPane.showMessageDialog(this, "无法识别的输入格式（" + classified.getReason() + "）。",
+                    "输入无效", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String normalizedUrl = classified.getNormalizedInput();
+        if (classified.getType() == InputClassifier.InputType.BITTORRENT) {
+            TorrentMetadata matchedMeta = normalizedUrl.equals(currentParsedUrl) ? currentParsedTorrent : null;
             String filesSpec = (matchedMeta != null) ? customBtFilesSpec : null;
-            taskManager.enqueueBt(rawUrl, matchedMeta, filesSpec, config.getOutputDir());
+            taskManager.enqueueBt(normalizedUrl, matchedMeta, filesSpec, config.getOutputDir());
+        } else if (classified.getType() == InputClassifier.InputType.DIRECT_HTTP) {
+            if (normalizedUrl.equals(currentParsedUrl) && currentParsedDirect != null) {
+                enqueueParsedDirect();
+                return;
+            }
+            taskManager.enqueueDirect(normalizedUrl, null, null, null, null, config.getOutputDir());
         } else {
-            VideoInfo matchedInfo = rawUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
+            VideoInfo matchedInfo = normalizedUrl.equals(currentParsedUrl) ? currentParsedInfo : null;
             String formatSpec = (matchedInfo != null) ? customFormatSpec : null;
             String quality = getSelectedQualityValue();
-            taskManager.enqueue(rawUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
+            taskManager.enqueue(normalizedUrl, matchedInfo, quality, formatSpec, config.getOutputDir());
         }
         clearComposerPreviewState();
         if (currentPage == NavPage.COMPLETED_TASKS) {
@@ -891,6 +1106,10 @@ public final class MainWindow extends JFrame {
     }
 
     private void enqueueParsedVideo() {
+        if (currentParsedDirect != null && currentParsedUrl != null) {
+            enqueueParsedDirect();
+            return;
+        }
         if (currentParsedTorrent != null && currentParsedUrl != null) {
             taskManager.enqueueBt(currentParsedUrl, currentParsedTorrent, customBtFilesSpec, config.getOutputDir());
             clearComposerPreviewState();
@@ -904,11 +1123,74 @@ public final class MainWindow extends JFrame {
         clearComposerPreviewState();
     }
 
+    private void enqueueParsedDirect() {
+        String customName = directFilenameField.getText().trim();
+        if (customName.isEmpty()) {
+            customName = null;
+        }
+        String rawChecksum = directChecksumField.getText().trim();
+        String normalizedChecksum = null;
+        if (!rawChecksum.isEmpty()) {
+            try {
+                ChecksumVerifier.ChecksumSpec spec = ChecksumVerifier.parseSpec(rawChecksum);
+                normalizedChecksum = spec != null ? spec.toNormalizedString() : null;
+            } catch (IllegalArgumentException ex) {
+                JOptionPane.showMessageDialog(this, "校验码格式错误：\n" + ex.getMessage(),
+                        "校验码无效", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+        }
+        Map<String, String> headers;
+        try {
+            headers = parseDirectHeadersFromUi();
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, "自定义 Header 格式错误：\n" + ex.getMessage(),
+                    "Header 无效", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        taskManager.enqueueDirect(currentParsedUrl, currentParsedDirect, customName, headers, normalizedChecksum, config.getOutputDir());
+        clearComposerPreviewState();
+        if (currentPage == NavPage.COMPLETED_TASKS) {
+            switchPage(NavPage.ALL_TASKS);
+        }
+    }
+
+    private Map<String, String> parseDirectHeadersFromUi() {
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        String referer = directRefererField.getText().trim();
+        if (!referer.isEmpty()) {
+            HttpHelper.validateHeader("Referer", referer);
+            map.put("Referer", referer);
+        }
+        String rawHeaders = directHeadersField.getText().trim();
+        if (!rawHeaders.isEmpty()) {
+            String[] parts = rawHeaders.split("[;\\r\\n]+");
+            for (String part : parts) {
+                String p = part.trim();
+                if (p.isEmpty()) {
+                    continue;
+                }
+                int colon = p.indexOf(':');
+                if (colon <= 0) {
+                    throw new IllegalArgumentException("每条 Header 需为 'Name: Value' 格式: " + p);
+                }
+                String k = p.substring(0, colon).trim();
+                String v = p.substring(colon + 1).trim();
+                HttpHelper.validateHeader(k, v);
+                map.put(k, v);
+            }
+        }
+        return map;
+    }
+
     private void clearComposerPreviewState() {
         previewCard.setVisible(false);
+        directOptionsPanel.setVisible(false);
+        parseAsBtBtn.setVisible(false);
         urlField.setText("");
         currentParsedInfo = null;
         currentParsedTorrent = null;
+        currentParsedDirect = null;
         currentParsedUrl = null;
         customFormatSpec = null;
         customBtFilesSpec = null;
@@ -1048,8 +1330,8 @@ public final class MainWindow extends JFrame {
             emptyWrap.setBorder(BorderFactory.createEmptyBorder(72, 20, 72, 20));
             String headline = currentPage == NavPage.COMPLETED_TASKS ? "尚无已完成的下载" : "开始你的高速下载";
             String desc = currentPage == NavPage.COMPLETED_TASKS
-                    ? "完成的视频或 BT 任务将会展示在这里，点击即可快速打开所在文件夹"
-                    : "粘贴 YouTube / Bilibili / 磁力链接 / InfoHash，或拖入 .torrent 文件 · 随时暂停与断点续传";
+                    ? "完成的视频、直链文件或 BT 任务将会展示在这里，点击即可快速打开所在文件夹"
+                    : "粘贴 YouTube / Bilibili / 任意 HTTP/HTTPS 文件直链 / 磁力链接，或拖入 .torrent 文件 · 随时暂停与断点续传";
             JLabel emptyLbl = new JLabel(
                     "<html><center>"
                             + "<div style='font-size:15px;color:#E2E8F0;font-weight:bold;'>" + headline + "</div>"
@@ -1093,6 +1375,11 @@ public final class MainWindow extends JFrame {
                     }
                     boolean deletePartial = task.getStatus() != DownloadTask.Status.COMPLETED;
                     taskManager.removeTask(task, deletePartial);
+                }
+
+                @Override
+                public void onRefreshUrl(DownloadTask task) {
+                    promptAndRefreshDirectUrl(task);
                 }
             };
 
@@ -1175,6 +1462,44 @@ public final class MainWindow extends JFrame {
                     ? (activeOrPaused + " 个已暂停任务可续传")
                     : "断点续传与护盘限速已就绪");
         }
+    }
+
+    private void promptAndRefreshDirectUrl(DownloadTask task) {
+        if (task == null || !task.isDirectTask()) {
+            return;
+        }
+        Object input = JOptionPane.showInputDialog(
+                this,
+                "请输入「" + task.getTitle() + "」的新下载直链（系统将校验文件长度与头部字节后无损续传）：",
+                "更新下载链接",
+                JOptionPane.PLAIN_MESSAGE,
+                null,
+                null,
+                task.getUrl()
+        );
+        if (input == null) {
+            return;
+        }
+        String newUrl = input.toString().trim();
+        if (newUrl.isEmpty()) {
+            return;
+        }
+        appendLog("正在校验新直链并准备续传: " + task.getTitle());
+        Thread t = new Thread(() -> {
+            try {
+                taskManager.refreshDirectUrl(task, newUrl);
+                SwingUtilities.invokeLater(() -> appendLog("新链接校验通过，已恢复下载: " + task.getTitle()));
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                SwingUtilities.invokeLater(() -> {
+                    appendLog("更新链接失败: " + msg);
+                    JOptionPane.showMessageDialog(MainWindow.this, "更新链接失败：\n" + msg,
+                            "校验未通过", JOptionPane.ERROR_MESSAGE);
+                });
+            }
+        }, "ytdl-gui-refresh-url");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void appendLog(String msg) {

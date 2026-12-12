@@ -159,11 +159,18 @@ public final class ChunkedDownloader {
             Map<String, String> effectiveHeaders = sanitizeHeadersForTarget(request.getUrl(), effectiveUrl, baseHeaders);
 
             long totalLength = metadata.getContentLength();
+            boolean hasExistingMultiChunkCheckpoint = false;
+            if (request.isResumable() && partFile.isFile() && metaFile.isFile()) {
+                ResumeCheckpoint probeCp = ResumeCheckpoint.loadExisting(partFile);
+                if (probeCp != null && probeCp.getTotalChunks() > 1) {
+                    hasExistingMultiChunkCheckpoint = true;
+                }
+            }
             boolean useChunked = !forceSingleStream
                     && metadata.isKnownLength()
                     && totalLength > 0L
                     && metadata.isSupportsRange()
-                    && shouldUseMultiChunk(totalLength);
+                    && (shouldUseMultiChunk(totalLength) || hasExistingMultiChunkCheckpoint);
 
             // Pre-download disk space check
             long existingPartSize = (request.isResumable() && partFile.isFile()) ? partFile.length() : 0L;
@@ -831,7 +838,11 @@ public final class ChunkedDownloader {
         // Pre-resume validator check if a v2 checkpoint exists alongside .part
         if (resumable && partFile.isFile() && metaFile.isFile()) {
             ResumeCheckpoint existing = ResumeCheckpoint.loadExisting(partFile);
-            if (existing != null && metadata.isKnownLength() && !existing.isCompatibleWith(metadata)) {
+            if (existing != null && existing.getTotalChunks() > 1) {
+                // Multi-chunk pre-allocated .part cannot be resumed by sequential append; restart cleanly
+                deleteWithRetry(partFile);
+                existing.deleteQuietly();
+            } else if (existing != null && metadata.isKnownLength() && !existing.isCompatibleWith(metadata)) {
                 listener.onStage(label, "REMOTE_CHANGED");
                 deleteWithRetry(partFile);
                 existing.deleteQuietly();

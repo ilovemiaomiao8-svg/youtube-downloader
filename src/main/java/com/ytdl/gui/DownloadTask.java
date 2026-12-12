@@ -2,14 +2,26 @@ package com.ytdl.gui;
 
 import com.ytdl.bt.TorrentMetadata;
 import com.ytdl.download.DownloadControl;
+import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.youtube.VideoInfo;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
- * Observable download task model representing one video or BitTorrent download in the GUI queue.
+ * Observable download task model representing one video, BitTorrent, or direct HTTP/HTTPS file
+ * download in the GUI queue.
  */
 public final class DownloadTask {
+
+    public enum SourceType {
+        YOUTUBE,
+        BILIBILI,
+        BITTORRENT,
+        DIRECT
+    }
 
     public enum Status {
         QUEUED("等待中"),
@@ -33,7 +45,8 @@ public final class DownloadTask {
     }
 
     private final String id;
-    private final String url;
+    private volatile String url;
+    private volatile SourceType sourceType;
     private volatile String title;
     private volatile String author;
     private volatile String platform;
@@ -62,6 +75,18 @@ public final class DownloadTask {
     private transient volatile int seedCount;
     private transient volatile double shareRatio;
     private transient volatile TorrentMetadata cachedTorrentMetadata;
+
+    // Direct HTTP/HTTPS file-specific persisted & runtime metadata
+    private volatile String preferredFilename;
+    private volatile String finalUrl;
+    private volatile String contentType;
+    private volatile String etag;
+    private volatile String lastModified;
+    private volatile boolean supportsRange;
+    private volatile Map<String, String> customHeaders = Collections.emptyMap();
+    private volatile String expectedChecksum;
+    private volatile boolean authExpired;
+    private transient volatile DirectFileMetadata cachedDirectMetadata;
 
     private transient volatile VideoInfo cachedInfo;
     private transient volatile long cachedInfoAtMs;
@@ -103,6 +128,7 @@ public final class DownloadTask {
         this.title = (title != null && !title.isEmpty()) ? title : url;
         this.author = author != null ? author : "";
         this.platform = platform != null ? platform : "Video";
+        this.sourceType = inferSourceType(this.platform);
         this.quality = quality != null ? quality : "best";
         this.formatSpec = formatSpec;
         this.formatSummary = formatSummary != null ? formatSummary : quality;
@@ -118,12 +144,42 @@ public final class DownloadTask {
         this.createdAtMs = createdAtMs > 0 ? createdAtMs : System.currentTimeMillis();
     }
 
+    public static SourceType inferSourceType(String platform) {
+        if (platform == null) {
+            return SourceType.YOUTUBE;
+        }
+        if ("BT".equalsIgnoreCase(platform) || "BitTorrent".equalsIgnoreCase(platform)) {
+            return SourceType.BITTORRENT;
+        }
+        if ("HTTP".equalsIgnoreCase(platform) || "Direct".equalsIgnoreCase(platform) || "FILE".equalsIgnoreCase(platform)) {
+            return SourceType.DIRECT;
+        }
+        if ("Bilibili".equalsIgnoreCase(platform)) {
+            return SourceType.BILIBILI;
+        }
+        return SourceType.YOUTUBE;
+    }
+
     public String getId() {
         return id;
     }
 
     public String getUrl() {
         return url;
+    }
+
+    public void setUrl(String url) {
+        if (url != null && !url.trim().isEmpty()) {
+            this.url = url.trim();
+        }
+    }
+
+    public SourceType getSourceType() {
+        return sourceType != null ? sourceType : inferSourceType(platform);
+    }
+
+    public void setSourceType(SourceType sourceType) {
+        this.sourceType = sourceType != null ? sourceType : inferSourceType(platform);
     }
 
     public String getTitle() {
@@ -249,7 +305,11 @@ public final class DownloadTask {
     }
 
     public boolean isBtTask() {
-        return "BT".equalsIgnoreCase(platform);
+        return getSourceType() == SourceType.BITTORRENT;
+    }
+
+    public boolean isDirectTask() {
+        return getSourceType() == SourceType.DIRECT;
     }
 
     public String getBtSelectedFiles() {
@@ -314,6 +374,94 @@ public final class DownloadTask {
 
     public void setCachedTorrentMetadata(TorrentMetadata cachedTorrentMetadata) {
         this.cachedTorrentMetadata = cachedTorrentMetadata;
+    }
+
+    public String getPreferredFilename() {
+        return preferredFilename;
+    }
+
+    public void setPreferredFilename(String preferredFilename) {
+        this.preferredFilename = (preferredFilename != null && !preferredFilename.trim().isEmpty())
+                ? preferredFilename.trim()
+                : null;
+    }
+
+    public String getFinalUrl() {
+        return finalUrl;
+    }
+
+    public void setFinalUrl(String finalUrl) {
+        this.finalUrl = finalUrl;
+    }
+
+    public String getContentType() {
+        return contentType;
+    }
+
+    public void setContentType(String contentType) {
+        this.contentType = contentType;
+    }
+
+    public String getEtag() {
+        return etag;
+    }
+
+    public void setEtag(String etag) {
+        this.etag = etag;
+    }
+
+    public String getLastModified() {
+        return lastModified;
+    }
+
+    public void setLastModified(String lastModified) {
+        this.lastModified = lastModified;
+    }
+
+    public boolean isSupportsRange() {
+        return supportsRange;
+    }
+
+    public void setSupportsRange(boolean supportsRange) {
+        this.supportsRange = supportsRange;
+    }
+
+    public Map<String, String> getCustomHeaders() {
+        return customHeaders != null ? customHeaders : Collections.<String, String>emptyMap();
+    }
+
+    public void setCustomHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            this.customHeaders = Collections.emptyMap();
+        } else {
+            this.customHeaders = Collections.unmodifiableMap(new LinkedHashMap<String, String>(headers));
+        }
+    }
+
+    public String getExpectedChecksum() {
+        return expectedChecksum;
+    }
+
+    public void setExpectedChecksum(String expectedChecksum) {
+        this.expectedChecksum = (expectedChecksum != null && !expectedChecksum.trim().isEmpty())
+                ? expectedChecksum.trim()
+                : null;
+    }
+
+    public boolean isAuthExpired() {
+        return authExpired;
+    }
+
+    public void setAuthExpired(boolean authExpired) {
+        this.authExpired = authExpired;
+    }
+
+    public DirectFileMetadata getCachedDirectMetadata() {
+        return cachedDirectMetadata;
+    }
+
+    public void setCachedDirectMetadata(DirectFileMetadata cachedDirectMetadata) {
+        this.cachedDirectMetadata = cachedDirectMetadata;
     }
 
     public VideoInfo getCachedInfo() {

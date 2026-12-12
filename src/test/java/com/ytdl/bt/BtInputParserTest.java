@@ -57,6 +57,7 @@ public class BtInputParserTest {
         assertFalse(BtInputParser.isBtInput("https://www.bilibili.com/video/BV1xx411c7mD"));
         assertFalse(BtInputParser.isBtInput("BV1xx411c7mD"));
         assertFalse(BtInputParser.isBtInput("dQw4w9WgXcQ"));
+        assertFalse(BtInputParser.isBtInput("https://example.com/download?ref=ubuntu.torrent"));
     }
 
     @Test
