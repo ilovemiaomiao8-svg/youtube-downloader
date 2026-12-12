@@ -163,5 +163,70 @@ public class TaskStoreTest {
         assertFalse(t.isBtTask());
         assertTrue(t.getCustomHeaders().isEmpty());
         assertFalse(t.isAuthExpired());
+        assertFalse(t.isNasStaged());
+    }
+
+    @Test
+    public void testNasCrashRecoveryToStagedPendingAndAutoHealCompleted() throws Exception {
+        File storeFile = new File(tempFolder.getRoot(), "nas_recovery_tasks.json");
+        TaskStore store = new TaskStore(storeFile);
+
+        // Case 1: Interrupted during TRANSFERRING_TO_NAS with local staged file still intact -> STAGED_PENDING_NAS
+        File stagedDir = tempFolder.newFolder("stage-1");
+        File stagedPayload = new File(stagedDir, "archive.bin");
+        Files.write(stagedPayload.toPath(), new byte[4096]);
+        File nasDir = tempFolder.newFolder("nas-1");
+        File nasTarget1 = new File(nasDir, "archive.bin");
+
+        DownloadTask pendingNas = new DownloadTask(
+                "https://cdn.example.com/archive.bin",
+                "archive.bin", "cdn.example.com", "HTTP", "direct", null, "BIN",
+                nasDir.getAbsolutePath(), nasTarget1.getAbsolutePath());
+        pendingNas.setSourceType(DownloadTask.SourceType.DIRECT);
+        pendingNas.setStatus(DownloadTask.Status.TRANSFERRING_TO_NAS);
+        pendingNas.setNasStaged(true);
+        pendingNas.setDownloadPhaseCompleted(true);
+        pendingNas.setNasTransferCompleted(false);
+        pendingNas.setStagingDir(stagedDir.getAbsolutePath());
+        pendingNas.setStagingPayloadPath(stagedPayload.getAbsolutePath());
+        pendingNas.setNasFinalTargetPath(nasTarget1.getAbsolutePath());
+        pendingNas.setStagedPayloadBytes(4096L);
+        pendingNas.setNasTotalBytes(4096L);
+        pendingNas.setNasTransferredBytes(1024L);
+
+        // Case 2: Staged file already gone, but NAS final file exists with matching size -> auto-heals to COMPLETED
+        File nasTarget2 = new File(nasDir, "already_promoted.bin");
+        Files.write(nasTarget2.toPath(), new byte[2048]);
+        DownloadTask promoted = new DownloadTask(
+                "https://cdn.example.com/already_promoted.bin",
+                "already_promoted.bin", "cdn.example.com", "HTTP", "direct", null, "BIN",
+                nasDir.getAbsolutePath(), nasTarget2.getAbsolutePath());
+        promoted.setSourceType(DownloadTask.SourceType.DIRECT);
+        promoted.setStatus(DownloadTask.Status.TRANSFERRING_TO_NAS);
+        promoted.setNasStaged(true);
+        promoted.setDownloadPhaseCompleted(true);
+        promoted.setNasTransferCompleted(false);
+        promoted.setStagingDir(new File(tempFolder.getRoot(), "deleted-stage").getAbsolutePath());
+        promoted.setStagingPayloadPath(new File(tempFolder.getRoot(), "deleted-stage/already_promoted.bin").getAbsolutePath());
+        promoted.setNasFinalTargetPath(nasTarget2.getAbsolutePath());
+        promoted.setStagedPayloadBytes(2048L);
+        promoted.setNasTotalBytes(2048L);
+
+        store.saveTasks(Arrays.asList(pendingNas, promoted));
+
+        List<DownloadTask> loaded = store.loadTasks();
+        assertEquals(2, loaded.size());
+
+        DownloadTask r1 = loaded.get(0);
+        assertEquals(DownloadTask.Status.STAGED_PENDING_NAS, r1.getStatus());
+        assertTrue(r1.isNasStaged());
+        assertTrue(r1.isDownloadPhaseCompleted());
+        assertFalse(r1.isNasTransferCompleted());
+        assertEquals(stagedPayload.getAbsolutePath(), r1.getStagingPayloadPath());
+
+        DownloadTask r2 = loaded.get(1);
+        assertEquals(DownloadTask.Status.COMPLETED, r2.getStatus());
+        assertTrue(r2.isNasTransferCompleted());
+        assertEquals(2048L, r2.getNasTransferredBytes());
     }
 }

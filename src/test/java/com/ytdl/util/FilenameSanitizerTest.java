@@ -13,9 +13,10 @@ import static org.junit.Assert.assertTrue;
 public class FilenameSanitizerTest {
 
     @Test
-    public void testReplacesForbiddenCharsAndPreservesUnicode() {
+    public void testReplacesForbiddenCharsAndNormalizesUnicodeToNfc() {
         String sanitized = FilenameSanitizer.sanitize("Sample Video: Java/C++ <Guide>? \"2026\" *Full* Cafe\u0301", "fallbackId");
-        assertEquals("Sample Video_ Java_C++ _Guide__ _2026_ _Full_ Cafe\u0301", sanitized);
+        // NFD Cafe\u0301 is normalized to NFC Caf\u00e9 for Synology/Windows/macOS compatibility
+        assertEquals("Sample Video_ Java_C++ _Guide__ _2026_ _Full_ Caf\u00e9", sanitized);
     }
 
     @Test
@@ -123,5 +124,35 @@ public class FilenameSanitizerTest {
         String safe = FilenameSanitizer.sanitizePreservingExtension(cjk + ".mp4", null, "fallback", false);
         assertTrue(safe.endsWith(".mp4"));
         assertTrue(safe.getBytes(StandardCharsets.UTF_8).length <= FilenameSanitizer.MAX_UTF8_COMPONENT_BYTES);
+    }
+
+    @Test
+    public void testSynologyEcryptfs143ByteLimitAndNfcNormalization() {
+        StringBuilder cjk = new StringBuilder();
+        for (int i = 0; i < 80; i++) {
+            cjk.append('\u7FA4'); // 3 bytes each -> 240 bytes
+        }
+        String safe = FilenameSanitizer.sanitizePreservingExtension(
+                cjk + ".tar.gz", null, "fallback", false, FilenameSanitizer.MAX_SYNOLOGY_ECRYPTFS_BYTES);
+        assertTrue("Compound extension preserved: " + safe, safe.endsWith(".tar.gz"));
+        assertTrue("Must fit 143-byte eCryptfs limit, got " + safe.getBytes(StandardCharsets.UTF_8).length,
+                safe.getBytes(StandardCharsets.UTF_8).length <= FilenameSanitizer.MAX_SYNOLOGY_ECRYPTFS_BYTES);
+
+        String nfc = FilenameSanitizer.sanitizePreservingExtension("Re\u0301sume\u0301.pdf", null, "fallback", false);
+        assertEquals("R\u00e9sum\u00e9.pdf", nfc);
+    }
+
+    @Test
+    public void testSynologySystemEntriesAndRelativePathSanitization() {
+        assertTrue(FilenameSanitizer.isSynologySystemEntry("@eaDir"));
+        assertTrue(FilenameSanitizer.isSynologySystemEntry("#recycle"));
+        assertTrue(FilenameSanitizer.isSynologySystemEntry("#snapshot"));
+        assertTrue(FilenameSanitizer.isSynologySystemEntry(".DS_Store"));
+        assertTrue(FilenameSanitizer.isSynologySystemEntry("Thumbs.db"));
+        assertFalse(FilenameSanitizer.isSynologySystemEntry("movie.mkv"));
+
+        java.util.List<String> rel = FilenameSanitizer.sanitizeRelativePathSegmentsForNas(
+                "Season 01: Special/Episode 01? Cafe\u0301.mkv", false);
+        assertEquals(java.util.Arrays.asList("Season 01_ Special", "Episode 01_ Caf\u00e9.mkv"), rel);
     }
 }

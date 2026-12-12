@@ -48,6 +48,28 @@ public final class CliOptions {
     private boolean btNoDht;
     private int btPort = BtConfig.DEFAULT_LISTEN_PORT;
 
+    // Synology NAS & SMB local staging options
+    private String nasStagingDir;
+    private boolean nasUpload;
+    private String nasRemoteDir;
+    private boolean nasDeleteLocal;
+    private boolean nasPush;
+    private boolean nasTest;
+    private boolean nasList;
+    private String nasListPath;
+    private String nasPullPath;
+    private boolean nasTasks;
+    private String nasTaskPauseId;
+    private String nasTaskResumeId;
+    private String nasTaskDeleteId;
+    private String nasHost;
+    private String nasUser;
+    private String nasProtocol;
+    private String nasOtp;
+    private String nasTrustCert;
+    private boolean nasPasswordStdin;
+    private boolean nasInsecureHttp;
+
     public String getUrl() {
         return url;
     }
@@ -312,6 +334,181 @@ public final class CliOptions {
 
     public void setBlockPrivateNet(boolean blockPrivateNet) {
         this.blockPrivateNet = blockPrivateNet;
+    }
+
+    public String getNasStagingDir() {
+        return nasStagingDir;
+    }
+
+    public void setNasStagingDir(String nasStagingDir) {
+        this.nasStagingDir = (nasStagingDir != null && !nasStagingDir.trim().isEmpty())
+                ? nasStagingDir.trim()
+                : null;
+    }
+
+    public boolean isNasUpload() {
+        return nasUpload;
+    }
+
+    public void setNasUpload(boolean nasUpload) {
+        this.nasUpload = nasUpload;
+    }
+
+    public String getNasRemoteDir() {
+        return nasRemoteDir;
+    }
+
+    public void setNasRemoteDir(String nasRemoteDir) {
+        this.nasRemoteDir = (nasRemoteDir != null && !nasRemoteDir.trim().isEmpty())
+                ? nasRemoteDir.trim() : null;
+    }
+
+    public boolean isNasDeleteLocal() {
+        return nasDeleteLocal;
+    }
+
+    public void setNasDeleteLocal(boolean nasDeleteLocal) {
+        this.nasDeleteLocal = nasDeleteLocal;
+    }
+
+    public boolean isNasPush() {
+        return nasPush;
+    }
+
+    public void setNasPush(boolean nasPush) {
+        this.nasPush = nasPush;
+    }
+
+    public boolean isNasTest() {
+        return nasTest;
+    }
+
+    public void setNasTest(boolean nasTest) {
+        this.nasTest = nasTest;
+    }
+
+    public boolean isNasList() {
+        return nasList;
+    }
+
+    public void setNasList(boolean nasList) {
+        this.nasList = nasList;
+    }
+
+    public String getNasListPath() {
+        return nasListPath;
+    }
+
+    public void setNasListPath(String nasListPath) {
+        this.nasListPath = (nasListPath != null && !nasListPath.trim().isEmpty())
+                ? nasListPath.trim() : "/";
+    }
+
+    public String getNasPullPath() {
+        return nasPullPath;
+    }
+
+    public void setNasPullPath(String nasPullPath) {
+        this.nasPullPath = (nasPullPath != null && !nasPullPath.trim().isEmpty())
+                ? nasPullPath.trim() : null;
+    }
+
+    public boolean isNasTasks() {
+        return nasTasks;
+    }
+
+    public void setNasTasks(boolean nasTasks) {
+        this.nasTasks = nasTasks;
+    }
+
+    public String getNasTaskPauseId() {
+        return nasTaskPauseId;
+    }
+
+    public void setNasTaskPauseId(String nasTaskPauseId) {
+        this.nasTaskPauseId = nasTaskPauseId;
+    }
+
+    public String getNasTaskResumeId() {
+        return nasTaskResumeId;
+    }
+
+    public void setNasTaskResumeId(String nasTaskResumeId) {
+        this.nasTaskResumeId = nasTaskResumeId;
+    }
+
+    public String getNasTaskDeleteId() {
+        return nasTaskDeleteId;
+    }
+
+    public void setNasTaskDeleteId(String nasTaskDeleteId) {
+        this.nasTaskDeleteId = nasTaskDeleteId;
+    }
+
+    public String getNasHost() {
+        return nasHost;
+    }
+
+    public void setNasHost(String nasHost) {
+        this.nasHost = nasHost;
+    }
+
+    public String getNasUser() {
+        return nasUser;
+    }
+
+    public void setNasUser(String nasUser) {
+        this.nasUser = nasUser;
+    }
+
+    public String getNasProtocol() {
+        return nasProtocol;
+    }
+
+    public void setNasProtocol(String nasProtocol) {
+        this.nasProtocol = nasProtocol;
+    }
+
+    public String getNasOtp() {
+        return nasOtp;
+    }
+
+    public void setNasOtp(String nasOtp) {
+        this.nasOtp = nasOtp;
+    }
+
+    public String getNasTrustCert() {
+        return nasTrustCert;
+    }
+
+    public void setNasTrustCert(String nasTrustCert) {
+        this.nasTrustCert = nasTrustCert;
+    }
+
+    public boolean isNasPasswordStdin() {
+        return nasPasswordStdin;
+    }
+
+    public void setNasPasswordStdin(boolean nasPasswordStdin) {
+        this.nasPasswordStdin = nasPasswordStdin;
+    }
+
+    public boolean isNasInsecureHttp() {
+        return nasInsecureHttp;
+    }
+
+    public void setNasInsecureHttp(boolean nasInsecureHttp) {
+        this.nasInsecureHttp = nasInsecureHttp;
+    }
+
+    public boolean hasStandaloneNasCommand() {
+        return nasTest
+                || nasList
+                || (nasPullPath != null && !nasPullPath.isEmpty())
+                || nasTasks
+                || (nasTaskPauseId != null && !nasTaskPauseId.isEmpty())
+                || (nasTaskResumeId != null && !nasTaskResumeId.isEmpty())
+                || (nasTaskDeleteId != null && !nasTaskDeleteId.isEmpty());
     }
 
     public BtConfig toBtConfig() {

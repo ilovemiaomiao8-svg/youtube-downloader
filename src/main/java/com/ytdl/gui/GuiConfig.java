@@ -4,6 +4,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.ytdl.bt.BtConfig;
 import com.ytdl.cli.CliOptions;
+import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.security.SecureFilePermissions;
 import com.ytdl.net.ProxyConfig;
 
 import java.io.File;
@@ -36,6 +38,7 @@ public final class GuiConfig {
     private long directMaxDownBytesPerSec = 0L;
     private boolean blockPrivateNet = false;
     private BtConfig bt = new BtConfig();
+    private NasConfig nas = new NasConfig();
 
     public static File getDefaultConfigFile() {
         String home = System.getProperty("user.home", ".");
@@ -84,6 +87,9 @@ public final class GuiConfig {
             if (cliOverrides.getBtMaxUpKBps() != BtConfig.DEFAULT_MAX_UPLOAD_RATE_KBPS) {
                 cfg.getBt().setMaxUploadRateKBps(cliOverrides.getBtMaxUpKBps());
             }
+            if (cliOverrides.getNasStagingDir() != null && !cliOverrides.getNasStagingDir().trim().isEmpty()) {
+                cfg.getNas().setLocalStagingDir(cliOverrides.getNasStagingDir().trim());
+            }
         }
         cfg.normalize();
         return cfg;
@@ -119,12 +125,14 @@ public final class GuiConfig {
             }
             File tmp = new File(file.getAbsolutePath() + ".tmp");
             Files.write(tmp.toPath(), GSON.toJson(this).getBytes(StandardCharsets.UTF_8));
+            SecureFilePermissions.restrictToOwnerOnly(tmp.toPath());
             try {
                 Files.move(tmp.toPath(), file.toPath(),
                         StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (IOException e) {
                 Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+            SecureFilePermissions.restrictToOwnerOnly(file.toPath());
         } catch (IOException ignored) {
         }
     }
@@ -164,6 +172,10 @@ public final class GuiConfig {
             bt = new BtConfig();
         }
         bt.normalize();
+        if (nas == null) {
+            nas = new NasConfig();
+        }
+        nas.normalize();
     }
 
     public String getOutputDir() {
@@ -256,5 +268,17 @@ public final class GuiConfig {
     public void setBt(BtConfig bt) {
         this.bt = bt != null ? bt : new BtConfig();
         this.bt.normalize();
+    }
+
+    public NasConfig getNas() {
+        if (nas == null) {
+            nas = new NasConfig();
+        }
+        return nas;
+    }
+
+    public void setNas(NasConfig nas) {
+        this.nas = nas != null ? nas : new NasConfig();
+        this.nas.normalize();
     }
 }

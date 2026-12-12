@@ -140,6 +140,81 @@ public final class CliParser {
                 opts.setBtPort(parsePort(requireNextValue(args, ++i, arg)));
             } else if (arg.startsWith("--bt-port=")) {
                 opts.setBtPort(parsePort(arg.substring("--bt-port=".length())));
+            } else if ("--nas-staging".equals(arg)) {
+                opts.setNasStagingDir(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-staging=")) {
+                opts.setNasStagingDir(arg.substring("--nas-staging=".length()));
+            } else if ("--nas-upload".equals(arg)) {
+                opts.setNasUpload(true);
+            } else if (arg.startsWith("--nas-upload=")) {
+                opts.setNasUpload(true);
+                opts.setNasRemoteDir(arg.substring("--nas-upload=".length()));
+            } else if ("--nas-dir".equals(arg)) {
+                opts.setNasRemoteDir(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-dir=")) {
+                opts.setNasRemoteDir(arg.substring("--nas-dir=".length()));
+            } else if ("--nas-delete-local".equals(arg)) {
+                opts.setNasDeleteLocal(true);
+            } else if ("--nas-push".equals(arg)) {
+                opts.setNasPush(true);
+            } else if ("--nas-test".equals(arg)) {
+                opts.setNasTest(true);
+            } else if ("--nas-list".equals(arg)) {
+                opts.setNasList(true);
+                if (i + 1 < args.length && args[i + 1] != null && !args[i + 1].startsWith("-")) {
+                    opts.setNasListPath(args[++i]);
+                } else {
+                    opts.setNasListPath("/");
+                }
+            } else if (arg.startsWith("--nas-list=")) {
+                opts.setNasList(true);
+                opts.setNasListPath(arg.substring("--nas-list=".length()));
+            } else if ("--nas-pull".equals(arg)) {
+                opts.setNasPullPath(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-pull=")) {
+                opts.setNasPullPath(arg.substring("--nas-pull=".length()));
+            } else if ("--nas-tasks".equals(arg)) {
+                opts.setNasTasks(true);
+            } else if ("--nas-task-pause".equals(arg)) {
+                opts.setNasTaskPauseId(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-task-pause=")) {
+                opts.setNasTaskPauseId(arg.substring("--nas-task-pause=".length()));
+            } else if ("--nas-task-resume".equals(arg)) {
+                opts.setNasTaskResumeId(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-task-resume=")) {
+                opts.setNasTaskResumeId(arg.substring("--nas-task-resume=".length()));
+            } else if ("--nas-task-delete".equals(arg)) {
+                opts.setNasTaskDeleteId(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-task-delete=")) {
+                opts.setNasTaskDeleteId(arg.substring("--nas-task-delete=".length()));
+            } else if ("--nas-host".equals(arg)) {
+                opts.setNasHost(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-host=")) {
+                opts.setNasHost(arg.substring("--nas-host=".length()));
+            } else if ("--nas-user".equals(arg)) {
+                opts.setNasUser(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-user=")) {
+                opts.setNasUser(arg.substring("--nas-user=".length()));
+            } else if ("--nas-protocol".equals(arg)) {
+                opts.setNasProtocol(parseNasProtocol(requireNextValue(args, ++i, arg)));
+            } else if (arg.startsWith("--nas-protocol=")) {
+                opts.setNasProtocol(parseNasProtocol(arg.substring("--nas-protocol=".length())));
+            } else if ("--nas-otp".equals(arg)) {
+                opts.setNasOtp(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-otp=")) {
+                opts.setNasOtp(arg.substring("--nas-otp=".length()));
+            } else if ("--nas-trust-cert".equals(arg)) {
+                opts.setNasTrustCert(requireNextValue(args, ++i, arg));
+            } else if (arg.startsWith("--nas-trust-cert=")) {
+                opts.setNasTrustCert(arg.substring("--nas-trust-cert=".length()));
+            } else if ("--nas-password-stdin".equals(arg)) {
+                opts.setNasPasswordStdin(true);
+            } else if ("--nas-http".equals(arg)) {
+                opts.setNasInsecureHttp(true);
+            } else if ("--nas-password".equals(arg) || arg.startsWith("--nas-password=")) {
+                throw new IllegalArgumentException(
+                        "Plaintext --nas-password is not supported for security. "
+                                + "Use --nas-password-stdin or set YTDL_NAS_PASSWORD.");
             } else if (arg.startsWith("-")) {
                 throw new IllegalArgumentException("Unknown option: " + arg + " (use --help for usage)");
             } else {
@@ -209,6 +284,20 @@ public final class CliParser {
         }
     }
 
+    private static String parseNasProtocol(String value) {
+        String lower = value != null ? value.trim().toLowerCase(java.util.Locale.ROOT) : "";
+        if ("dsm".equals(lower) || "dsm_api".equals(lower)) {
+            return "DSM_API";
+        }
+        if ("webdav".equals(lower) || "dav".equals(lower)) {
+            return "WEBDAV";
+        }
+        if ("smb".equals(lower) || "smb_staging".equals(lower)) {
+            return "SMB_STAGING";
+        }
+        throw new IllegalArgumentException("Invalid --nas-protocol (expected dsm, webdav, or smb): " + value);
+    }
+
     public static String buildHelpText() {
         return ""
                 + "CLI Video, Direct File & BitTorrent Downloader (Java 21) v" + APP_VERSION + "\n"
@@ -254,6 +343,27 @@ public final class CliParser {
                 + "  --bt-proxy <url>                 Dedicated BT proxy (default: direct; e.g. socks5://127.0.0.1:7897)\n"
                 + "  --bt-port <0-65535>              BT listen port (default: 6881; 0=random)\n"
                 + "  --no-dht                         Disable BitTorrent DHT\n"
+                + "\n"
+                + "Synology NAS & Local Staging Options:\n"
+                + "  --nas-staging <dir>              Local fast staging dir before sequential copy to SMB/NAS\n"
+                + "  --nas-upload[=<remoteDir>]       Upload completed download to Synology NAS (DSM/WebDAV)\n"
+                + "  --nas-dir <remoteDir>            Remote NAS target folder (default from config: /downloads)\n"
+                + "  --nas-delete-local               Delete local copy only after verified NAS upload succeeds\n"
+                + "  --nas-push                       Push URL/magnet/.torrent to Synology Download Station\n"
+                + "  --nas-test                       Test Synology NAS connection & Download Station status\n"
+                + "  --nas-list [remoteDir]           List Synology NAS shared folders or directory entries\n"
+                + "  --nas-pull <remotePath>          Multi-threaded resumable pull from NAS to -o <dir>\n"
+                + "  --nas-tasks                      List Synology Download Station remote tasks\n"
+                + "  --nas-task-pause <id>            Pause a Download Station remote task\n"
+                + "  --nas-task-resume <id>           Resume a Download Station remote task\n"
+                + "  --nas-task-delete <id>           Delete a Download Station remote task\n"
+                + "  --nas-host <host[:port]>         Override NAS host (e.g. 192.168.1.10:5001 or http://...)\n"
+                + "  --nas-user <user>                Override NAS username\n"
+                + "  --nas-protocol <dsm|webdav|smb>  Override NAS protocol\n"
+                + "  --nas-http                       Use HTTP instead of HTTPS for this invocation\n"
+                + "  --nas-otp <6-digit>              Provide 2FA OTP code (also saves trusted device token)\n"
+                + "  --nas-trust-cert <sha256>        Pin self-signed NAS HTTPS certificate SHA-256 fingerprint\n"
+                + "  --nas-password-stdin             Read NAS password from stdin (or use YTDL_NAS_PASSWORD)\n"
                 + "\n"
                 + "General Options:\n"
                 + "  --verbose                        Enable verbose debug logging\n"

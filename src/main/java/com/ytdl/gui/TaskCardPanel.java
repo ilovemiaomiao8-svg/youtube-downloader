@@ -38,12 +38,16 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
 
         default void onRefreshUrl(DownloadTask task) {
         }
+
+        default void onUploadToNas(DownloadTask task) {
+        }
     }
 
     private final DownloadTask task;
     private final JLabel titleLabel;
     private final Theme.PillBadge formatBadge;
     private final Theme.PillBadge resumeBadge;
+    private final Theme.PillBadge nasSyncedBadge;
 
     private final Theme.SmoothProgressBar progressBar;
     private final JLabel percentLabel;
@@ -78,11 +82,18 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         boolean isBili = "Bilibili".equalsIgnoreCase(task.getPlatform());
         boolean isBt = task.isBtTask();
         boolean isDirect = task.isDirectTask();
-        Theme.PillBadge platformBadge = new Theme.PillBadge(
-                isDirect ? "HTTP" : (isBt ? "BT" : (isBili ? "B站" : "YouTube")),
-                isDirect ? PILL_CYAN_BG : (isBt ? Theme.PILL_VIOLET_BG : (isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG)),
-                isDirect ? Theme.ACCENT_CYAN : (isBt ? Theme.PILL_VIOLET_FG : (isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG))
-        );
+        boolean isNasPull = task.isNasPullTask();
+        boolean isNasUpload = task.isNasUploadTask();
+        String badgeLabel = isNasPull ? "NAS拉取"
+                : (isNasUpload ? "NAS上传"
+                : (isDirect ? "HTTP" : (isBt ? "BT" : (isBili ? "B站" : "YouTube"))));
+        Color badgeBg = isNasPull ? PILL_CYAN_BG
+                : (isNasUpload ? Theme.PILL_VIOLET_BG
+                : (isDirect ? PILL_CYAN_BG : (isBt ? Theme.PILL_VIOLET_BG : (isBili ? Theme.PILL_PINK_BG : Theme.PILL_RED_BG))));
+        Color badgeFg = isNasPull ? Theme.ACCENT_CYAN
+                : (isNasUpload ? Theme.PILL_VIOLET_FG
+                : (isDirect ? Theme.ACCENT_CYAN : (isBt ? Theme.PILL_VIOLET_FG : (isBili ? Theme.PILL_PINK_FG : Theme.PILL_RED_FG))));
+        Theme.PillBadge platformBadge = new Theme.PillBadge(badgeLabel, badgeBg, badgeFg);
 
         titleLabel = new JLabel(task.getTitle());
         titleLabel.setFont(Theme.FONT_BODY_BOLD);
@@ -91,6 +102,8 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         formatBadge = new Theme.PillBadge(task.getFormatSummary(), Theme.PILL_SLATE_BG, Theme.TEXT_SECONDARY);
         resumeBadge = new Theme.PillBadge("断点续传", Theme.PILL_AMBER_BG, Theme.PILL_AMBER_FG);
         resumeBadge.setVisible(false);
+        nasSyncedBadge = new Theme.PillBadge("已同步 NAS", Theme.PILL_GREEN_BG, Theme.PILL_GREEN_FG);
+        nasSyncedBadge.setVisible(false);
 
         titleCluster.add(platformBadge);
         titleCluster.add(Box.createHorizontalStrut(8));
@@ -99,6 +112,8 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         titleCluster.add(formatBadge);
         titleCluster.add(Box.createHorizontalStrut(6));
         titleCluster.add(resumeBadge);
+        titleCluster.add(Box.createHorizontalStrut(6));
+        titleCluster.add(nasSyncedBadge);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         actions.setOpaque(false);
@@ -181,22 +196,35 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
         metaRow.add(metricsLabel, BorderLayout.CENTER);
         add(metaRow, BorderLayout.SOUTH);
 
-        if (isDirect) {
-            installDirectContextMenu(handler);
-        }
+        installContextMenu(handler, isDirect);
 
         updateFromTask();
     }
 
-    private void installDirectContextMenu(ActionHandler handler) {
-        JPopupMenu popup = new JPopupMenu();
-        JMenuItem refreshItem = new JMenuItem("更新下载链接继续...");
-        refreshItem.addActionListener(e -> handler.onRefreshUrl(task));
-        popup.add(refreshItem);
-
+    private void installContextMenu(ActionHandler handler, boolean isDirect) {
         MouseAdapter trigger = new MouseAdapter() {
             private void maybeShow(MouseEvent e) {
-                if (e.isPopupTrigger() && task.canResume()) {
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
+                JPopupMenu popup = new JPopupMenu();
+                boolean hasItem = false;
+                if (isDirect && task.canResume()) {
+                    JMenuItem refreshItem = new JMenuItem("更新下载链接继续...");
+                    refreshItem.addActionListener(ev -> handler.onRefreshUrl(task));
+                    popup.add(refreshItem);
+                    hasItem = true;
+                }
+                if (task.getStatus() == DownloadTask.Status.COMPLETED
+                        && !task.isNasUploadTask()
+                        && task.getTargetFilePath() != null
+                        && new File(task.getTargetFilePath()).exists()) {
+                    JMenuItem uploadItem = new JMenuItem("上传到群晖 NAS...");
+                    uploadItem.addActionListener(ev -> handler.onUploadToNas(task));
+                    popup.add(uploadItem);
+                    hasItem = true;
+                }
+                if (hasItem) {
                     popup.show(e.getComponent(), e.getX(), e.getY());
                 }
             }
@@ -235,6 +263,7 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
 
         DownloadTask.Status status = task.getStatus();
         resumeBadge.setVisible(task.isResumed() && status != DownloadTask.Status.COMPLETED);
+        nasSyncedBadge.setVisible(task.isNasRemoteUploaded() || task.isNasTransferCompleted());
 
         updateStatusAndBar(status);
         updateMetrics(status);
@@ -269,6 +298,30 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
                 progressBar.setState(1.0, Theme.ACCENT_CYAN, Theme.ACCENT_GREEN);
                 percentLabel.setText("100%");
                 percentLabel.setForeground(Theme.ACCENT_CYAN);
+                break;
+            case TRANSFERRING_TO_NAS:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
+                statusDotLabel.setForeground(Theme.ACCENT_CYAN);
+                statusDotLabel.setText("写入 NAS 中");
+                progressBar.setState(frac >= 0 ? frac : 0.0, Theme.ACCENT_CYAN, Theme.ACCENT_GREEN);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.ACCENT_CYAN);
+                break;
+            case UPLOADING_TO_NAS:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_VIOLET));
+                statusDotLabel.setForeground(Theme.PILL_VIOLET_FG);
+                statusDotLabel.setText("上传 NAS 中");
+                progressBar.setState(frac >= 0 ? frac : 0.0, Theme.ACCENT_VIOLET, Theme.ACCENT_BLUE);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.PILL_VIOLET_FG);
+                break;
+            case STAGED_PENDING_NAS:
+                statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_AMBER));
+                statusDotLabel.setForeground(Theme.PILL_AMBER_FG);
+                statusDotLabel.setText("待写入 NAS");
+                progressBar.setState(Math.max(0.0, frac), Theme.ACCENT_AMBER, Theme.ACCENT_CYAN);
+                percentLabel.setText(pctText);
+                percentLabel.setForeground(Theme.PILL_AMBER_FG);
                 break;
             case PARSING:
                 statusDotLabel.setIcon(Icons.dot(8, Theme.ACCENT_CYAN));
@@ -328,16 +381,22 @@ public final class TaskCardPanel extends Theme.RoundedCardPanel {
             sb.append("·  ").append(task.getStageLabel());
         }
 
-        long dl = task.getDownloadedBytes();
-        long total = task.getTotalBytes();
+        long dl = (status == DownloadTask.Status.TRANSFERRING_TO_NAS || status == DownloadTask.Status.UPLOADING_TO_NAS)
+                ? task.getNasTransferredBytes()
+                : task.getDownloadedBytes();
+        long total = (status == DownloadTask.Status.TRANSFERRING_TO_NAS || status == DownloadTask.Status.UPLOADING_TO_NAS)
+                ? task.getNasTotalBytes()
+                : task.getTotalBytes();
         if (total > 0) {
             sb.append("   ·   ").append(FormatUtils.formatBytes(dl)).append(" / ").append(FormatUtils.formatBytes(total));
         } else if (dl > 0) {
             sb.append("   ·   ").append(FormatUtils.formatBytes(dl));
         }
 
-        if (status == DownloadTask.Status.DOWNLOADING) {
-            if (task.isBtTask()) {
+        if (status == DownloadTask.Status.DOWNLOADING
+                || status == DownloadTask.Status.TRANSFERRING_TO_NAS
+                || status == DownloadTask.Status.UPLOADING_TO_NAS) {
+            if (status == DownloadTask.Status.DOWNLOADING && task.isBtTask()) {
                 sb.append("   ·   ↓ ").append(FormatUtils.formatSpeed(task.getSpeedBytesPerSec()));
                 sb.append("  ↑ ").append(FormatUtils.formatSpeed(task.getUploadSpeedBytesPerSec()));
                 sb.append("   ·   节点 ").append(task.getPeerCount())

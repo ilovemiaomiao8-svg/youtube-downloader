@@ -58,8 +58,44 @@ public final class TaskStore {
                 }
                 DownloadTask.Status restoredStatus = parseStatus(r.status);
                 String stage = r.stageLabel;
-                // Any in-flight task from a previous session becomes PAUSED so the user can resume cleanly
-                if (restoredStatus == DownloadTask.Status.SEEDING) {
+                boolean restoredDownloadDone = r.downloadPhaseCompleted;
+                boolean restoredNasDone = r.nasTransferCompleted;
+                long restoredNasTransferred = r.nasTransferredBytes;
+                long restoredNasTotal = r.nasTotalBytes;
+                // Crash-recovery state machine: preserve finished local staging payloads without re-downloading
+                if (restoredStatus == DownloadTask.Status.TRANSFERRING_TO_NAS
+                        || restoredStatus == DownloadTask.Status.STAGED_PENDING_NAS
+                        || (restoredStatus == DownloadTask.Status.SEEDING && r.nasStaged && !r.nasTransferCompleted)) {
+                    File stagedPayload = (r.stagingPayloadPath != null && !r.stagingPayloadPath.trim().isEmpty())
+                            ? new File(r.stagingPayloadPath)
+                            : null;
+                    File finalNas = (r.nasFinalTargetPath != null && !r.nasFinalTargetPath.trim().isEmpty())
+                            ? new File(r.nasFinalTargetPath)
+                            : null;
+                    if (stagedPayload != null && stagedPayload.exists()) {
+                        restoredStatus = DownloadTask.Status.STAGED_PENDING_NAS;
+                        restoredDownloadDone = true;
+                        stage = "本地文件已就绪，点击继续写入 NAS（无需重下）";
+                    } else if (finalNas != null && finalNas.exists()
+                            && (finalNas.isDirectory() || r.stagedPayloadBytes <= 0L || finalNas.length() == r.stagedPayloadBytes)) {
+                        restoredStatus = DownloadTask.Status.COMPLETED;
+                        restoredDownloadDone = true;
+                        restoredNasDone = true;
+                        long healedBytes = finalNas.isFile() ? finalNas.length() : Math.max(r.nasTotalBytes, r.stagedPayloadBytes);
+                        if (healedBytes > 0L) {
+                            restoredNasTotal = Math.max(restoredNasTotal, healedBytes);
+                            restoredNasTransferred = restoredNasTotal;
+                        }
+                        stage = "下载完成（已同步至 NAS）";
+                    } else {
+                        restoredStatus = DownloadTask.Status.PAUSED;
+                        restoredDownloadDone = false;
+                        stage = "已保存断点，点击继续下载";
+                    }
+                } else if (restoredStatus == DownloadTask.Status.UPLOADING_TO_NAS) {
+                    restoredStatus = DownloadTask.Status.PAUSED;
+                    stage = "本地文件已就绪，点击继续上传至 NAS";
+                } else if (restoredStatus == DownloadTask.Status.SEEDING) {
                     restoredStatus = DownloadTask.Status.COMPLETED;
                     stage = "下载完成（已停止做种）";
                 } else if (restoredStatus == DownloadTask.Status.QUEUED
@@ -110,6 +146,22 @@ public final class TaskStore {
                 task.setExpectedChecksum(r.expectedChecksum);
                 task.setAuthExpired(r.authExpired);
 
+                // NAS staging & transfer fields
+                task.setNasStaged(r.nasStaged);
+                task.setDownloadPhaseCompleted(restoredDownloadDone);
+                task.setNasTransferCompleted(restoredNasDone);
+                task.setStagingDir(r.stagingDir);
+                task.setStagingPayloadPath(r.stagingPayloadPath);
+                task.setNasFinalTargetPath(r.nasFinalTargetPath);
+                task.setStagedPayloadBytes(r.stagedPayloadBytes);
+                task.setNasTransferredBytes(restoredNasTransferred);
+                task.setNasTotalBytes(restoredNasTotal);
+                task.setBtCopyWhileSeeding(r.btCopyWhileSeeding);
+                task.setNasRemotePath(r.nasRemotePath);
+                task.setUploadToNasAfterDownload(r.uploadToNasAfterDownload);
+                task.setDeleteLocalAfterNasUpload(r.deleteLocalAfterNasUpload);
+                task.setNasRemoteUploaded(r.nasRemoteUploaded);
+
                 result.add(task);
             }
         } catch (Exception ignored) {
@@ -146,16 +198,36 @@ public final class TaskStore {
             r.totalUploadedBytes = t.getTotalUploadedBytes();
 
             r.preferredFilename = t.getPreferredFilename();
-            r.finalUrl = t.getFinalUrl();
+            // Security: strip NAS credentials / session tokens from persisted NAS_PULL tasks
+            if (t.isNasPullTask()) {
+                r.finalUrl = com.ytdl.nas.security.NasLogSanitizer.sanitize(t.getFinalUrl());
+            } else {
+                r.finalUrl = t.getFinalUrl();
+                if (!t.getCustomHeaders().isEmpty()) {
+                    r.customHeaders = new LinkedHashMap<String, String>(t.getCustomHeaders());
+                }
+            }
             r.contentType = t.getContentType();
             r.etag = t.getEtag();
             r.lastModified = t.getLastModified();
             r.supportsRange = t.isSupportsRange();
-            if (!t.getCustomHeaders().isEmpty()) {
-                r.customHeaders = new LinkedHashMap<String, String>(t.getCustomHeaders());
-            }
             r.expectedChecksum = t.getExpectedChecksum();
             r.authExpired = t.isAuthExpired();
+
+            r.nasStaged = t.isNasStaged();
+            r.downloadPhaseCompleted = t.isDownloadPhaseCompleted();
+            r.nasTransferCompleted = t.isNasTransferCompleted();
+            r.stagingDir = t.getStagingDir();
+            r.stagingPayloadPath = t.getStagingPayloadPath();
+            r.nasFinalTargetPath = t.getNasFinalTargetPath();
+            r.stagedPayloadBytes = t.getStagedPayloadBytes();
+            r.nasTransferredBytes = t.getNasTransferredBytes();
+            r.nasTotalBytes = t.getNasTotalBytes();
+            r.btCopyWhileSeeding = t.isBtCopyWhileSeeding();
+            r.nasRemotePath = t.getNasRemotePath();
+            r.uploadToNasAfterDownload = t.isUploadToNasAfterDownload();
+            r.deleteLocalAfterNasUpload = t.isDeleteLocalAfterNasUpload();
+            r.nasRemoteUploaded = t.isNasRemoteUploaded();
 
             records.add(r);
         }
@@ -229,5 +301,21 @@ public final class TaskStore {
         Map<String, String> customHeaders;
         String expectedChecksum;
         boolean authExpired;
+
+        // NAS local staging & remote transfer fields (optional in v1/v2 JSON)
+        boolean nasStaged;
+        boolean downloadPhaseCompleted;
+        boolean nasTransferCompleted;
+        String stagingDir;
+        String stagingPayloadPath;
+        String nasFinalTargetPath;
+        long stagedPayloadBytes;
+        long nasTransferredBytes;
+        long nasTotalBytes;
+        boolean btCopyWhileSeeding;
+        String nasRemotePath;
+        boolean uploadToNasAfterDownload;
+        boolean deleteLocalAfterNasUpload;
+        boolean nasRemoteUploaded;
     }
 }

@@ -211,6 +211,26 @@ public final class Icons {
         };
     }
 
+    public static Icon nasServer(int size, Color color) {
+        return new VectorIcon(size, size) {
+            @Override
+            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
+                g2.setColor(color);
+                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                int halfH = (h - 5) / 2;
+                // Upper NAS bay
+                g2.drawRoundRect(x + 2, y + 2, w - 4, halfH, 3, 3);
+                g2.fillOval(x + 5, y + 2 + halfH / 2 - 1, 2, 2);
+                g2.drawLine(x + w - 7, y + 2 + halfH / 2, x + w - 5, y + 2 + halfH / 2);
+                // Lower NAS bay
+                int y2 = y + 3 + halfH;
+                g2.drawRoundRect(x + 2, y2, w - 4, halfH, 3, 3);
+                g2.fillOval(x + 5, y2 + halfH / 2 - 1, 2, 2);
+                g2.drawLine(x + w - 7, y2 + halfH / 2, x + w - 5, y2 + halfH / 2);
+            }
+        };
+    }
+
     public static Icon dot(int size, Color color) {
         return new VectorIcon(size, size) {
             @Override

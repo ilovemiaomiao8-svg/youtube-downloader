@@ -20,7 +20,9 @@ public final class DownloadTask {
         YOUTUBE,
         BILIBILI,
         BITTORRENT,
-        DIRECT
+        DIRECT,
+        NAS_PULL,
+        NAS_UPLOAD
     }
 
     public enum Status {
@@ -29,6 +31,9 @@ public final class DownloadTask {
         DOWNLOADING("下载中"),
         MUXING("合并中"),
         SEEDING("做种中"),
+        TRANSFERRING_TO_NAS("写入 NAS 中"),
+        UPLOADING_TO_NAS("上传 NAS 中"),
+        STAGED_PENDING_NAS("待写入 NAS"),
         PAUSED("已暂停"),
         COMPLETED("已完成"),
         FAILED("失败");
@@ -87,6 +92,22 @@ public final class DownloadTask {
     private volatile String expectedChecksum;
     private volatile boolean authExpired;
     private transient volatile DirectFileMetadata cachedDirectMetadata;
+
+    // NAS local staging & remote transfer persisted fields
+    private volatile boolean nasStaged;
+    private volatile boolean downloadPhaseCompleted;
+    private volatile boolean nasTransferCompleted;
+    private volatile String stagingDir;
+    private volatile String stagingPayloadPath;
+    private volatile String nasFinalTargetPath;
+    private volatile long stagedPayloadBytes;
+    private volatile long nasTransferredBytes;
+    private volatile long nasTotalBytes;
+    private volatile boolean btCopyWhileSeeding;
+    private volatile String nasRemotePath;
+    private volatile boolean uploadToNasAfterDownload;
+    private volatile boolean deleteLocalAfterNasUpload;
+    private volatile boolean nasRemoteUploaded;
 
     private transient volatile VideoInfo cachedInfo;
     private transient volatile long cachedInfoAtMs;
@@ -464,6 +485,127 @@ public final class DownloadTask {
         this.cachedDirectMetadata = cachedDirectMetadata;
     }
 
+    public boolean isNasStaged() {
+        return nasStaged;
+    }
+
+    public void setNasStaged(boolean nasStaged) {
+        this.nasStaged = nasStaged;
+    }
+
+    public boolean isDownloadPhaseCompleted() {
+        return downloadPhaseCompleted;
+    }
+
+    public void setDownloadPhaseCompleted(boolean downloadPhaseCompleted) {
+        this.downloadPhaseCompleted = downloadPhaseCompleted;
+    }
+
+    public boolean isNasTransferCompleted() {
+        return nasTransferCompleted;
+    }
+
+    public void setNasTransferCompleted(boolean nasTransferCompleted) {
+        this.nasTransferCompleted = nasTransferCompleted;
+    }
+
+    public String getStagingDir() {
+        return stagingDir;
+    }
+
+    public void setStagingDir(String stagingDir) {
+        this.stagingDir = stagingDir;
+    }
+
+    public String getStagingPayloadPath() {
+        return stagingPayloadPath;
+    }
+
+    public void setStagingPayloadPath(String stagingPayloadPath) {
+        this.stagingPayloadPath = stagingPayloadPath;
+    }
+
+    public String getNasFinalTargetPath() {
+        return nasFinalTargetPath;
+    }
+
+    public void setNasFinalTargetPath(String nasFinalTargetPath) {
+        this.nasFinalTargetPath = nasFinalTargetPath;
+    }
+
+    public long getStagedPayloadBytes() {
+        return stagedPayloadBytes;
+    }
+
+    public void setStagedPayloadBytes(long stagedPayloadBytes) {
+        this.stagedPayloadBytes = Math.max(0L, stagedPayloadBytes);
+    }
+
+    public long getNasTransferredBytes() {
+        return nasTransferredBytes;
+    }
+
+    public void setNasTransferredBytes(long nasTransferredBytes) {
+        this.nasTransferredBytes = Math.max(0L, nasTransferredBytes);
+    }
+
+    public long getNasTotalBytes() {
+        return nasTotalBytes;
+    }
+
+    public void setNasTotalBytes(long nasTotalBytes) {
+        this.nasTotalBytes = Math.max(0L, nasTotalBytes);
+    }
+
+    public boolean isBtCopyWhileSeeding() {
+        return btCopyWhileSeeding;
+    }
+
+    public void setBtCopyWhileSeeding(boolean btCopyWhileSeeding) {
+        this.btCopyWhileSeeding = btCopyWhileSeeding;
+    }
+
+    public boolean isNasPullTask() {
+        return sourceType == SourceType.NAS_PULL;
+    }
+
+    public boolean isNasUploadTask() {
+        return sourceType == SourceType.NAS_UPLOAD;
+    }
+
+    public String getNasRemotePath() {
+        return nasRemotePath;
+    }
+
+    public void setNasRemotePath(String nasRemotePath) {
+        this.nasRemotePath = (nasRemotePath != null && !nasRemotePath.trim().isEmpty())
+                ? nasRemotePath.trim() : null;
+    }
+
+    public boolean isUploadToNasAfterDownload() {
+        return uploadToNasAfterDownload;
+    }
+
+    public void setUploadToNasAfterDownload(boolean uploadToNasAfterDownload) {
+        this.uploadToNasAfterDownload = uploadToNasAfterDownload;
+    }
+
+    public boolean isDeleteLocalAfterNasUpload() {
+        return deleteLocalAfterNasUpload;
+    }
+
+    public void setDeleteLocalAfterNasUpload(boolean deleteLocalAfterNasUpload) {
+        this.deleteLocalAfterNasUpload = deleteLocalAfterNasUpload;
+    }
+
+    public boolean isNasRemoteUploaded() {
+        return nasRemoteUploaded;
+    }
+
+    public void setNasRemoteUploaded(boolean nasRemoteUploaded) {
+        this.nasRemoteUploaded = nasRemoteUploaded;
+    }
+
     public VideoInfo getCachedInfo() {
         return cachedInfo;
     }
@@ -492,6 +634,18 @@ public final class DownloadTask {
         if (status == Status.COMPLETED || status == Status.SEEDING) {
             return 1.0;
         }
+        if (status == Status.TRANSFERRING_TO_NAS || status == Status.UPLOADING_TO_NAS) {
+            if (nasTotalBytes > 0L) {
+                return Math.max(0.0, Math.min(1.0, (double) nasTransferredBytes / (double) nasTotalBytes));
+            }
+            return -1.0;
+        }
+        if (status == Status.STAGED_PENDING_NAS) {
+            if (nasTotalBytes > 0L && nasTransferredBytes > 0L) {
+                return Math.max(0.0, Math.min(1.0, (double) nasTransferredBytes / (double) nasTotalBytes));
+            }
+            return 1.0;
+        }
         if (totalBytes <= 0) {
             return -1.0;
         }
@@ -511,17 +665,23 @@ public final class DownloadTask {
                 || status == Status.PARSING
                 || status == Status.DOWNLOADING
                 || status == Status.MUXING
-                || status == Status.SEEDING;
+                || status == Status.SEEDING
+                || status == Status.TRANSFERRING_TO_NAS
+                || status == Status.UPLOADING_TO_NAS;
     }
 
     public boolean canPause() {
         return status == Status.QUEUED
                 || status == Status.PARSING
                 || status == Status.DOWNLOADING
-                || status == Status.SEEDING;
+                || status == Status.SEEDING
+                || status == Status.TRANSFERRING_TO_NAS
+                || status == Status.UPLOADING_TO_NAS;
     }
 
     public boolean canResume() {
-        return status == Status.PAUSED || status == Status.FAILED;
+        return status == Status.PAUSED
+                || status == Status.FAILED
+                || status == Status.STAGED_PENDING_NAS;
     }
 }
