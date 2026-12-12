@@ -456,6 +456,10 @@ public final class NasConfig {
         this.verifyAfterNasTransfer = verifyAfterNasTransfer != null ? verifyAfterNasTransfer : VerifyMode.SIZE_ONLY;
     }
 
+    public boolean isConfigured() {
+        return enabled && host != null && !host.trim().isEmpty();
+    }
+
     public static boolean isDefaultStagingFile(File dir) {
         return dir != null && getDefaultStagingDir().equals(dir.toPath().toAbsolutePath().normalize());
     }

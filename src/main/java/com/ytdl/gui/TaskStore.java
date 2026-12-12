@@ -157,6 +157,10 @@ public final class TaskStore {
                 task.setNasTransferredBytes(restoredNasTransferred);
                 task.setNasTotalBytes(restoredNasTotal);
                 task.setBtCopyWhileSeeding(r.btCopyWhileSeeding);
+                task.setNasRemotePath(r.nasRemotePath);
+                task.setUploadToNasAfterDownload(r.uploadToNasAfterDownload);
+                task.setDeleteLocalAfterNasUpload(r.deleteLocalAfterNasUpload);
+                task.setNasRemoteUploaded(r.nasRemoteUploaded);
 
                 result.add(task);
             }
@@ -194,14 +198,19 @@ public final class TaskStore {
             r.totalUploadedBytes = t.getTotalUploadedBytes();
 
             r.preferredFilename = t.getPreferredFilename();
-            r.finalUrl = t.getFinalUrl();
+            // Security: strip NAS credentials / session tokens from persisted NAS_PULL tasks
+            if (t.isNasPullTask()) {
+                r.finalUrl = com.ytdl.nas.security.NasLogSanitizer.sanitize(t.getFinalUrl());
+            } else {
+                r.finalUrl = t.getFinalUrl();
+                if (!t.getCustomHeaders().isEmpty()) {
+                    r.customHeaders = new LinkedHashMap<String, String>(t.getCustomHeaders());
+                }
+            }
             r.contentType = t.getContentType();
             r.etag = t.getEtag();
             r.lastModified = t.getLastModified();
             r.supportsRange = t.isSupportsRange();
-            if (!t.getCustomHeaders().isEmpty()) {
-                r.customHeaders = new LinkedHashMap<String, String>(t.getCustomHeaders());
-            }
             r.expectedChecksum = t.getExpectedChecksum();
             r.authExpired = t.isAuthExpired();
 
@@ -215,6 +224,10 @@ public final class TaskStore {
             r.nasTransferredBytes = t.getNasTransferredBytes();
             r.nasTotalBytes = t.getNasTotalBytes();
             r.btCopyWhileSeeding = t.isBtCopyWhileSeeding();
+            r.nasRemotePath = t.getNasRemotePath();
+            r.uploadToNasAfterDownload = t.isUploadToNasAfterDownload();
+            r.deleteLocalAfterNasUpload = t.isDeleteLocalAfterNasUpload();
+            r.nasRemoteUploaded = t.isNasRemoteUploaded();
 
             records.add(r);
         }
@@ -300,5 +313,9 @@ public final class TaskStore {
         long nasTransferredBytes;
         long nasTotalBytes;
         boolean btCopyWhileSeeding;
+        String nasRemotePath;
+        boolean uploadToNasAfterDownload;
+        boolean deleteLocalAfterNasUpload;
+        boolean nasRemoteUploaded;
     }
 }

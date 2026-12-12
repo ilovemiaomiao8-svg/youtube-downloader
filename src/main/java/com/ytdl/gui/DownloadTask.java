@@ -20,7 +20,9 @@ public final class DownloadTask {
         YOUTUBE,
         BILIBILI,
         BITTORRENT,
-        DIRECT
+        DIRECT,
+        NAS_PULL,
+        NAS_UPLOAD
     }
 
     public enum Status {
@@ -102,6 +104,10 @@ public final class DownloadTask {
     private volatile long nasTransferredBytes;
     private volatile long nasTotalBytes;
     private volatile boolean btCopyWhileSeeding;
+    private volatile String nasRemotePath;
+    private volatile boolean uploadToNasAfterDownload;
+    private volatile boolean deleteLocalAfterNasUpload;
+    private volatile boolean nasRemoteUploaded;
 
     private transient volatile VideoInfo cachedInfo;
     private transient volatile long cachedInfoAtMs;
@@ -557,6 +563,47 @@ public final class DownloadTask {
 
     public void setBtCopyWhileSeeding(boolean btCopyWhileSeeding) {
         this.btCopyWhileSeeding = btCopyWhileSeeding;
+    }
+
+    public boolean isNasPullTask() {
+        return sourceType == SourceType.NAS_PULL;
+    }
+
+    public boolean isNasUploadTask() {
+        return sourceType == SourceType.NAS_UPLOAD;
+    }
+
+    public String getNasRemotePath() {
+        return nasRemotePath;
+    }
+
+    public void setNasRemotePath(String nasRemotePath) {
+        this.nasRemotePath = (nasRemotePath != null && !nasRemotePath.trim().isEmpty())
+                ? nasRemotePath.trim() : null;
+    }
+
+    public boolean isUploadToNasAfterDownload() {
+        return uploadToNasAfterDownload;
+    }
+
+    public void setUploadToNasAfterDownload(boolean uploadToNasAfterDownload) {
+        this.uploadToNasAfterDownload = uploadToNasAfterDownload;
+    }
+
+    public boolean isDeleteLocalAfterNasUpload() {
+        return deleteLocalAfterNasUpload;
+    }
+
+    public void setDeleteLocalAfterNasUpload(boolean deleteLocalAfterNasUpload) {
+        this.deleteLocalAfterNasUpload = deleteLocalAfterNasUpload;
+    }
+
+    public boolean isNasRemoteUploaded() {
+        return nasRemoteUploaded;
+    }
+
+    public void setNasRemoteUploaded(boolean nasRemoteUploaded) {
+        this.nasRemoteUploaded = nasRemoteUploaded;
     }
 
     public VideoInfo getCachedInfo() {

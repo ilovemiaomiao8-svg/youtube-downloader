@@ -133,4 +133,62 @@ public class CliParserTest {
         });
         assertEquals("E:/nvme_stage", eqForm.getNasStagingDir());
     }
+
+    @Test
+    public void testParseFullSynologyNasFlags() {
+        CliOptions upload = CliParser.parse(new String[]{
+                "https://example.com/video.mp4",
+                "--nas-upload=/video/2026",
+                "--nas-delete-local",
+                "--nas-host", "192.168.1.10:5001",
+                "--nas-user", "admin",
+                "--nas-protocol=dsm",
+                "--nas-otp", "123456",
+                "--nas-trust-cert=AA:BB:CC",
+                "--nas-password-stdin"
+        });
+        assertTrue(upload.isNasUpload());
+        assertEquals("/video/2026", upload.getNasRemoteDir());
+        assertTrue(upload.isNasDeleteLocal());
+        assertEquals("192.168.1.10:5001", upload.getNasHost());
+        assertEquals("admin", upload.getNasUser());
+        assertEquals("DSM_API", upload.getNasProtocol());
+        assertEquals("123456", upload.getNasOtp());
+        assertEquals("AA:BB:CC", upload.getNasTrustCert());
+        assertTrue(upload.isNasPasswordStdin());
+
+        CliOptions listDefault = CliParser.parse(new String[]{"--nas-list", "--nas-protocol", "webdav"});
+        assertTrue(listDefault.isNasList());
+        assertEquals("/", listDefault.getNasListPath());
+        assertEquals("WEBDAV", listDefault.getNasProtocol());
+        assertTrue(listDefault.hasStandaloneNasCommand());
+
+        CliOptions listDir = CliParser.parse(new String[]{"--nas-list", "/downloads/movies"});
+        assertEquals("/downloads/movies", listDir.getNasListPath());
+
+        CliOptions pull = CliParser.parse(new String[]{"--nas-pull", "/downloads/iso.bin", "-o", "D:\\Out"});
+        assertEquals("/downloads/iso.bin", pull.getNasPullPath());
+        assertEquals("D:\\Out", pull.getOutputPath());
+        assertTrue(pull.hasStandaloneNasCommand());
+
+        CliOptions taskCtrl = CliParser.parse(new String[]{
+                "--nas-tasks",
+                "--nas-task-pause", "dbid_1",
+                "--nas-task-resume=dbid_2",
+                "--nas-task-delete", "dbid_3",
+                "--nas-test",
+                "--nas-http"
+        });
+        assertTrue(taskCtrl.isNasTasks());
+        assertEquals("dbid_1", taskCtrl.getNasTaskPauseId());
+        assertEquals("dbid_2", taskCtrl.getNasTaskResumeId());
+        assertEquals("dbid_3", taskCtrl.getNasTaskDeleteId());
+        assertTrue(taskCtrl.isNasTest());
+        assertTrue(taskCtrl.isNasInsecureHttp());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testRejectPlaintextNasPasswordFlag() {
+        CliParser.parse(new String[]{"--nas-test", "--nas-password", "secret"});
+    }
 }

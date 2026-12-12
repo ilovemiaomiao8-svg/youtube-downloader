@@ -12,6 +12,7 @@ import com.ytdl.cli.CliParser;
 import com.ytdl.cli.DirectCliPrinter;
 import com.ytdl.cli.FormatTablePrinter;
 import com.ytdl.cli.InteractiveShell;
+import com.ytdl.cli.NasCliPrinter;
 import com.ytdl.cli.ProgressBar;
 import com.ytdl.download.ChecksumMismatchException;
 import com.ytdl.download.ConflictPolicy;
@@ -23,8 +24,17 @@ import com.ytdl.download.DownloadControl;
 import com.ytdl.download.DownloadPausedException;
 import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.TokenBucketRateLimiter;
+import com.ytdl.gui.GuiConfig;
 import com.ytdl.gui.MainWindow;
 import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.NasFileService;
+import com.ytdl.nas.NasRemoteEntry;
+import com.ytdl.nas.SynologyPathUtil;
+import com.ytdl.nas.dsm.SynologyApiException;
+import com.ytdl.nas.dsm.SynologyDownloadStationClient;
+import com.ytdl.nas.dsm.SynologyDownloadTask;
+import com.ytdl.nas.dsm.SynologyFileStationClient;
+import com.ytdl.nas.security.NasTlsException;
 import com.ytdl.nas.staging.NasSequentialTransfer;
 import com.ytdl.nas.staging.NasStagingPipeline;
 import com.ytdl.nas.staging.StorageTargetClassifier;
@@ -36,8 +46,10 @@ import com.ytdl.net.ProxyConfig;
 import com.ytdl.youtube.VideoInfo;
 
 import java.awt.GraphicsEnvironment;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -72,7 +84,7 @@ public final class Main {
         }
     }
 
-    static int run(String[] args) {
+    public static int run(String[] args) {
         CliOptions options;
         try {
             options = CliParser.parse(args);
@@ -93,7 +105,8 @@ public final class Main {
         }
 
         boolean noUrlProvided = (options.getUrl() == null || options.getUrl().trim().isEmpty())
-                && (options.getSearchQuery() == null || options.getSearchQuery().trim().isEmpty());
+                && (options.getSearchQuery() == null || options.getSearchQuery().trim().isEmpty())
+                && !options.hasStandaloneNasCommand();
         boolean launchGui = options.isGui()
                 || (noUrlProvided && System.console() == null && !GraphicsEnvironment.isHeadless() && args.length == 0);
         if (launchGui) {
@@ -103,6 +116,16 @@ public final class Main {
             }
             MainWindow.launch(options);
             return 0;
+        }
+
+        // Standalone Synology NAS management / pull commands (--nas-test / --nas-list / --nas-pull / --nas-tasks ...)
+        if (options.hasStandaloneNasCommand()) {
+            return runCliNasCommand(options);
+        }
+
+        // Push URL / Magnet / local .torrent directly to Synology Download Station (--nas-push)
+        if (options.isNasPush()) {
+            return runCliNasPush(options);
         }
 
         ProxyConfig proxyConfig;
@@ -213,13 +236,16 @@ public final class Main {
             StorageTargetClassifier.Classification targetClass = classifier.classify(nasTargetDir.toString(), nasCfg);
 
             if (!targetClass.requiresLocalStaging()) {
-                service.download(
+                File saved = service.download(
                         info,
                         rawOutput,
                         options.getFormatSpec(),
                         options.getQuality(),
                         options.isOverwrite()
                 );
+                if (options.isNasUpload() && saved != null && saved.exists()) {
+                    uploadCliPayloadToNas(options, saved, DownloadControl.NONE, new ProgressBar(System.out));
+                }
                 return 0;
             }
 
@@ -364,6 +390,9 @@ public final class Main {
                 } else {
                     System.out.println("Download complete!" + (result.isResumed() ? " (resumed)" : ""));
                     System.out.println("Saved to : " + result.getOutputFile().getAbsolutePath());
+                    if (options.isNasUpload()) {
+                        uploadCliPayloadToNas(options, result.getOutputFile(), control, progressBar);
+                    }
                 }
                 return 0;
             }
@@ -482,6 +511,275 @@ public final class Main {
         }
         nas.normalize();
         return nas;
+    }
+
+    static NasConfig resolveCliRemoteNasConfig(CliOptions options) {
+        NasConfig nas;
+        boolean hasExplicitHost = options != null && options.getNasHost() != null && !options.getNasHost().trim().isEmpty();
+        if (hasExplicitHost) {
+            nas = new NasConfig();
+        } else {
+            GuiConfig loaded = GuiConfig.load(options);
+            nas = loaded != null && loaded.getNas() != null ? loaded.getNas() : new NasConfig();
+        }
+
+        if (options != null) {
+            if (options.getNasHost() != null && !options.getNasHost().trim().isEmpty()) {
+                String rawHost = options.getNasHost().trim();
+                if (rawHost.startsWith("http://")) {
+                    nas.setUseHttps(false);
+                    rawHost = rawHost.substring(7);
+                } else if (rawHost.startsWith("https://")) {
+                    nas.setUseHttps(true);
+                    rawHost = rawHost.substring(8);
+                }
+                if (options.isNasInsecureHttp()) {
+                    nas.setUseHttps(false);
+                }
+                int colon = rawHost.lastIndexOf(':');
+                if (colon > 0 && !rawHost.startsWith("[")) {
+                    try {
+                        int port = Integer.parseInt(rawHost.substring(colon + 1));
+                        rawHost = rawHost.substring(0, colon);
+                        if ("WEBDAV".equalsIgnoreCase(options.getNasProtocol())
+                                || nas.getProtocol() == NasConfig.NasProtocol.WEBDAV) {
+                            nas.setWebdavPort(port);
+                        } else {
+                            nas.setPort(port);
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                nas.setHost(rawHost);
+            } else if (options.isNasInsecureHttp()) {
+                nas.setUseHttps(false);
+            }
+
+            if (options.getNasUser() != null && !options.getNasUser().trim().isEmpty()) {
+                nas.setUsername(options.getNasUser().trim());
+            }
+            if (options.getNasProtocol() != null && !options.getNasProtocol().trim().isEmpty()) {
+                nas.setProtocol(NasConfig.NasProtocol.valueOf(options.getNasProtocol()));
+            }
+            if (options.getNasRemoteDir() != null && !options.getNasRemoteDir().trim().isEmpty()) {
+                nas.setDefaultRemoteDir(options.getNasRemoteDir().trim());
+            }
+            if (options.getNasTrustCert() != null && !options.getNasTrustCert().trim().isEmpty()) {
+                nas.setTrustedCertSha256(options.getNasTrustCert().trim());
+            }
+            if (options.getNasStagingDir() != null && !options.getNasStagingDir().trim().isEmpty()) {
+                nas.setLocalStagingDir(options.getNasStagingDir().trim());
+            }
+        }
+        nas.normalize();
+        return nas;
+    }
+
+    private static String readCliNasPassword(CliOptions options) throws IOException {
+        if (options != null && options.isNasPasswordStdin()) {
+            BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+            String line = reader.readLine();
+            return line != null ? line.trim() : "";
+        }
+        return null; // Falls back to YTDL_NAS_PASSWORD env var or encrypted config secret
+    }
+
+    private static int runCliNasCommand(CliOptions options) {
+        NasFileService nasService = new NasFileService();
+        try {
+            NasConfig nasCfg = resolveCliRemoteNasConfig(options);
+            String pwdOverride = readCliNasPassword(options);
+
+            if (options.isNasTest()) {
+                NasFileService.ConnectionTestResult res = nasService.testConnection(
+                        nasCfg, pwdOverride, options.getNasOtp());
+                System.out.println("NAS Test       : OK");
+                System.out.println("Protocol       : " + res.getProtocol());
+                System.out.println("Summary        : " + res.getSummary());
+                if (!res.getWarning().isEmpty()) {
+                    System.out.println("[Warning] " + res.getWarning());
+                }
+                return 0;
+            }
+
+            if (options.isNasList()) {
+                String dir = SynologyPathUtil.toFileStationPath(options.getNasListPath());
+                List<NasRemoteEntry> entries = nasService.listDirectory(nasCfg, pwdOverride, dir);
+                NasCliPrinter.printRemoteListing(System.out, dir, entries);
+                return 0;
+            }
+
+            if (options.getNasPullPath() != null && !options.getNasPullPath().isEmpty()) {
+                String remotePath = SynologyPathUtil.toFileStationPath(options.getNasPullPath());
+                File outTarget = new File(options.getOutputPath());
+                String outHint = options.isOutputPathExplicit()
+                        ? options.getOutputPath()
+                        : (options.getOutputPath().endsWith("/") || options.getOutputPath().endsWith("\\")
+                        ? options.getOutputPath() : options.getOutputPath() + File.separator);
+                TokenBucketRateLimiter limiter = options.getLimitRateBytesPerSec() > 0L
+                        ? new TokenBucketRateLimiter(options.getLimitRateBytesPerSec()) : null;
+                ConflictPolicy policy = options.isOverwrite()
+                        ? ConflictPolicy.OVERWRITE : ConflictPolicy.RESUME_IF_MATCH;
+                ProgressBar progressBar = new ProgressBar(System.out);
+                System.out.println("Pulling from Synology NAS: " + remotePath);
+                DirectFileService.DirectDownloadResult result = nasService.pullRemoteFile(
+                        nasCfg, pwdOverride, remotePath, outTarget, outHint,
+                        options.getThreads(), limiter, policy, progressBar, DownloadControl.NONE);
+                progressBar.finishLineIfActive();
+                System.out.println("NAS pull complete!");
+                System.out.println("Saved to : " + result.getOutputFile().getAbsolutePath());
+                return 0;
+            }
+
+            if (options.isNasTasks()) {
+                List<SynologyDownloadTask> tasks = nasService.listRemoteTasks(nasCfg, pwdOverride);
+                NasCliPrinter.printDownloadStationTasks(System.out, tasks);
+                return 0;
+            }
+
+            if (options.getNasTaskPauseId() != null && !options.getNasTaskPauseId().isEmpty()) {
+                nasService.pauseRemoteTask(nasCfg, pwdOverride, options.getNasTaskPauseId());
+                System.out.println("Paused Download Station task: " + options.getNasTaskPauseId());
+                return 0;
+            }
+
+            if (options.getNasTaskResumeId() != null && !options.getNasTaskResumeId().isEmpty()) {
+                nasService.resumeRemoteTask(nasCfg, pwdOverride, options.getNasTaskResumeId());
+                System.out.println("Resumed Download Station task: " + options.getNasTaskResumeId());
+                return 0;
+            }
+
+            if (options.getNasTaskDeleteId() != null && !options.getNasTaskDeleteId().isEmpty()) {
+                nasService.deleteRemoteTask(nasCfg, pwdOverride, options.getNasTaskDeleteId(), false);
+                System.out.println("Deleted Download Station task: " + options.getNasTaskDeleteId());
+                return 0;
+            }
+
+            return 0;
+        } catch (Exception e) {
+            return printCliNasError(e, options);
+        }
+    }
+
+    private static int runCliNasPush(CliOptions options) {
+        String target = options.getUrl();
+        if (target == null || target.trim().isEmpty()) {
+            System.err.println("Error: --nas-push requires a URL, Magnet URI, or local .torrent file path.");
+            return 2;
+        }
+        if (SynologyDownloadStationClient.shouldPreferLocalDownloadThenUpload(target)) {
+            System.err.println("Notice: Synology Download Station cannot parse/mux YouTube or Bilibili streams directly.");
+            System.err.println("Please use local download + automatic NAS upload instead:");
+            System.err.println("  ytdl \"" + target + "\" --nas-upload"
+                    + (options.getNasRemoteDir() != null ? (" --nas-dir " + options.getNasRemoteDir()) : ""));
+            return 2;
+        }
+        NasFileService nasService = new NasFileService();
+        try {
+            NasConfig nasCfg = resolveCliRemoteNasConfig(options);
+            String pwdOverride = readCliNasPassword(options);
+            String remoteDir = (options.getNasRemoteDir() != null && !options.getNasRemoteDir().isEmpty())
+                    ? options.getNasRemoteDir() : nasCfg.getDefaultRemoteDir();
+            String trimmedTarget = target.trim();
+            String lowerTarget = trimmedTarget.toLowerCase(java.util.Locale.ROOT);
+            boolean isRemoteUri = lowerTarget.startsWith("http://")
+                    || lowerTarget.startsWith("https://")
+                    || lowerTarget.startsWith("magnet:")
+                    || lowerTarget.startsWith("ftp://")
+                    || lowerTarget.startsWith("ftps://")
+                    || lowerTarget.startsWith("ed2k://");
+            Path maybeLocal = null;
+            if (!isRemoteUri && lowerTarget.endsWith(".torrent")) {
+                try {
+                    Path candidate = Paths.get(trimmedTarget);
+                    if (Files.isRegularFile(candidate)) {
+                        maybeLocal = candidate;
+                    }
+                } catch (java.nio.file.InvalidPathException ignored) {
+                }
+            }
+            if (maybeLocal != null) {
+                nasService.pushTorrentToDownloadStation(nasCfg, pwdOverride, maybeLocal, remoteDir);
+                System.out.println("Pushed .torrent to Synology Download Station -> " + remoteDir);
+            } else {
+                nasService.pushUrlToDownloadStation(nasCfg, pwdOverride, trimmedTarget, remoteDir);
+                System.out.println("Pushed link to Synology Download Station -> " + remoteDir);
+            }
+            return 0;
+        } catch (Exception e) {
+            return printCliNasError(e, options);
+        }
+    }
+
+    private static void uploadCliPayloadToNas(CliOptions options,
+                                              File localPayload,
+                                              DownloadControl control,
+                                              ProgressBar progressBar) throws IOException {
+        NasConfig nasCfg = resolveCliRemoteNasConfig(options);
+        String pwdOverride = readCliNasPassword(options);
+        String remoteDir = (options.getNasRemoteDir() != null && !options.getNasRemoteDir().isEmpty())
+                ? options.getNasRemoteDir() : nasCfg.getDefaultRemoteDir();
+        NasConfig.RemoteConflictPolicy policy = options.isOverwrite()
+                ? NasConfig.RemoteConflictPolicy.OVERWRITE : nasCfg.getConflictPolicy();
+
+        NasFileService nasService = new NasFileService();
+        final String label = "NAS Upload";
+        final boolean[] started = {false};
+        System.out.println("Uploading to Synology NAS (" + nasCfg.getProtocol() + "): " + remoteDir);
+        SynologyFileStationClient.UploadResult res = nasService.uploadPayload(
+                nasCfg,
+                pwdOverride,
+                localPayload.toPath(),
+                remoteDir,
+                localPayload.getName(),
+                policy,
+                control,
+                (uploaded, total, speed) -> {
+                    if (!started[0]) {
+                        started[0] = true;
+                        progressBar.onStart(label, total);
+                    }
+                    progressBar.onProgress(label, uploaded, total);
+                });
+        if (started[0]) {
+            progressBar.onComplete(label, res.getBytesUploaded());
+        } else {
+            progressBar.finishLineIfActive();
+        }
+        if (res.isSkipped()) {
+            System.out.println("NAS Upload skipped (already exists): " + res.getRemotePath());
+        } else {
+            System.out.println("Uploaded to NAS : " + res.getRemotePath());
+            if (options.isNasDeleteLocal()) {
+                NasStagingPipeline.deleteRecursivelyQuietly(localPayload.toPath());
+                System.out.println("Deleted local copy after verified NAS upload.");
+            }
+        }
+    }
+
+    private static int printCliNasError(Exception e, CliOptions options) {
+        if (e instanceof NasTlsException) {
+            NasTlsException tls = (NasTlsException) e;
+            System.err.println("NAS TLS Certificate Error: " + tls.getMessage());
+            System.err.println("  Server SHA-256 : " + tls.getSha256Fingerprint());
+            if (!tls.isFingerprintChanged()) {
+                System.err.println("  To trust & pin : re-run with --nas-trust-cert " + tls.getSha256Fingerprint());
+            }
+            return 1;
+        }
+        if (e instanceof SynologyApiException) {
+            SynologyApiException api = (SynologyApiException) e;
+            System.err.println("Synology API Error (" + api.getErrorCode() + "): " + api.getUserMessage());
+            if (api.isOtpRequired()) {
+                System.err.println("  Hint: re-run with --nas-otp <6-digit-code> to complete 2FA login.");
+            }
+            return 1;
+        }
+        System.err.println("NAS Error: " + e.getMessage());
+        if (options != null && options.isVerbose()) {
+            e.printStackTrace(System.err);
+        }
+        return 1;
     }
 
     private static boolean isExplicitFileTarget(String rawOutput, boolean outputPathExplicit) {
@@ -637,6 +935,9 @@ public final class Main {
                 if (!useStaging) {
                     System.out.println("BT Download complete!");
                     System.out.println("Saved to : " + saved.getAbsolutePath());
+                    if (options.isNasUpload()) {
+                        uploadCliPayloadToNas(options, saved, control, new ProgressBar(System.out));
+                    }
                     return 0;
                 }
 

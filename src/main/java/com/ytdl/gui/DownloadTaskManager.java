@@ -18,6 +18,9 @@ import com.ytdl.download.InsufficientDiskSpaceException;
 import com.ytdl.download.ProgressListener;
 import com.ytdl.download.TokenBucketRateLimiter;
 import com.ytdl.nas.NasConfig;
+import com.ytdl.nas.NasFileService;
+import com.ytdl.nas.SynologyPathUtil;
+import com.ytdl.nas.dsm.SynologyFileStationClient;
 import com.ytdl.nas.staging.NasSequentialTransfer;
 import com.ytdl.nas.staging.NasStagingPipeline;
 import com.ytdl.nas.staging.StorageTargetClassifier;
@@ -78,6 +81,7 @@ public final class DownloadTaskManager {
     private final BtEngine btEngine;
     private final TokenBucketRateLimiter globalDirectRateLimiter;
     private final NasStagingPipeline nasStagingPipeline;
+    private final NasFileService nasFileService;
     private final ConcurrentHashMap<String, Semaphore> hostSemaphores = new ConcurrentHashMap<String, Semaphore>();
     private final CopyOnWriteArrayList<DownloadTask> tasks = new CopyOnWriteArrayList<DownloadTask>();
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<String, Future<?>>();
@@ -88,18 +92,28 @@ public final class DownloadTaskManager {
     private volatile boolean snailModeEnabled;
 
     public DownloadTaskManager(GuiConfig config, TaskStore taskStore) {
-        this(config, taskStore, new NasStagingPipeline(
-                new StorageTargetClassifier(),
-                new NasSequentialTransfer(),
-                config.getNas().getMaxConcurrentNasTransfers()));
+        this(config, taskStore,
+                new NasStagingPipeline(
+                        new StorageTargetClassifier(),
+                        new NasSequentialTransfer(),
+                        config.getNas().getMaxConcurrentNasTransfers()),
+                new NasFileService());
     }
 
     DownloadTaskManager(GuiConfig config, TaskStore taskStore, NasStagingPipeline nasStagingPipeline) {
+        this(config, taskStore, nasStagingPipeline, new NasFileService());
+    }
+
+    public DownloadTaskManager(GuiConfig config,
+                               TaskStore taskStore,
+                               NasStagingPipeline nasStagingPipeline,
+                               NasFileService nasFileService) {
         this.config = config;
         this.taskStore = taskStore != null ? taskStore : new TaskStore();
         this.btEngine = new BtEngine(config.getBt());
         this.globalDirectRateLimiter = new TokenBucketRateLimiter(config.getDirectMaxDownBytesPerSec());
         this.nasStagingPipeline = nasStagingPipeline != null ? nasStagingPipeline : new NasStagingPipeline();
+        this.nasFileService = nasFileService != null ? nasFileService : new NasFileService();
         this.currentPoolSize = config.getMaxConcurrentTasks();
         this.workerPool = createPool(currentPoolSize);
         List<DownloadTask> restored = this.taskStore.loadTasks();
@@ -128,6 +142,85 @@ public final class DownloadTaskManager {
 
     public NasStagingPipeline getNasStagingPipeline() {
         return nasStagingPipeline;
+    }
+
+    public NasFileService getNasFileService() {
+        return nasFileService;
+    }
+
+    /**
+     * Enqueues a {@code NAS_PULL} task that downloads a remote file from the configured Synology
+     * NAS into {@code localOutputDir} using the multi-threaded resumable {@link DirectFileService}.
+     */
+    public DownloadTask enqueueNasPull(String remoteFilePath, String localOutputDir) {
+        String normRemote = SynologyPathUtil.toFileStationPath(remoteFilePath);
+        String fileName = SynologyPathUtil.fileName(normRemote);
+        if (fileName.isEmpty()) {
+            fileName = "nas_file";
+        }
+        String outDir = (localOutputDir != null && !localOutputDir.trim().isEmpty())
+                ? localOutputDir.trim() : config.getOutputDir();
+        String hostLabel = (config.getNas().getHost() != null && !config.getNas().getHost().isEmpty())
+                ? config.getNas().getHost() : "Synology NAS";
+        File target = new File(outDir, fileName);
+
+        DownloadTask task = new DownloadTask(
+                "nas://" + hostLabel + normRemote,
+                fileName,
+                hostLabel,
+                "NAS拉取",
+                "nas-pull",
+                null,
+                "NAS · " + config.getNas().getProtocol().name(),
+                outDir,
+                target.getAbsolutePath());
+        task.setSourceType(DownloadTask.SourceType.NAS_PULL);
+        task.setNasRemotePath(normRemote);
+        task.setPreferredFilename(fileName);
+
+        tasks.add(0, task);
+        persistTasks();
+        fireTaskListChanged();
+        fireLog("已加入 NAS 拉取队列: " + normRemote + " -> " + outDir);
+        submitTask(task);
+        return task;
+    }
+
+    /**
+     * Enqueues a standalone {@code NAS_UPLOAD} task to upload an existing local file or folder to
+     * the configured Synology NAS.
+     */
+    public DownloadTask enqueueNasUpload(File localPayload, String remoteDir, boolean deleteLocalAfterUpload) {
+        String targetRemote = (remoteDir != null && !remoteDir.trim().isEmpty())
+                ? SynologyPathUtil.toFileStationPath(remoteDir)
+                : SynologyPathUtil.toFileStationPath(config.getNas().getDefaultRemoteDir());
+        String name = localPayload != null ? localPayload.getName() : "upload";
+        long size = (localPayload != null && localPayload.isFile()) ? localPayload.length() : 0L;
+        String hostLabel = (config.getNas().getHost() != null && !config.getNas().getHost().isEmpty())
+                ? config.getNas().getHost() : "Synology NAS";
+
+        DownloadTask task = new DownloadTask(
+                localPayload != null ? localPayload.toURI().toString() : "",
+                name,
+                hostLabel,
+                "NAS上传",
+                "nas-upload",
+                null,
+                "上传至 " + targetRemote,
+                localPayload != null && localPayload.getParent() != null ? localPayload.getParent() : config.getOutputDir(),
+                localPayload != null ? localPayload.getAbsolutePath() : "");
+        task.setSourceType(DownloadTask.SourceType.NAS_UPLOAD);
+        task.setNasRemotePath(targetRemote);
+        task.setDeleteLocalAfterNasUpload(deleteLocalAfterUpload);
+        task.setTotalBytes(size);
+        task.setNasTotalBytes(size);
+
+        tasks.add(0, task);
+        persistTasks();
+        fireTaskListChanged();
+        fireLog("已加入 NAS 上传队列: " + name + " -> " + targetRemote);
+        submitTask(task);
+        return task;
     }
 
     private static ExecutorService createPool(int maxConcurrent) {
@@ -576,7 +669,10 @@ public final class DownloadTaskManager {
     public double getTotalActiveSpeed() {
         double sum = 0.0;
         for (DownloadTask task : tasks) {
-            if (task.getStatus() == DownloadTask.Status.DOWNLOADING) {
+            DownloadTask.Status st = task.getStatus();
+            if (st == DownloadTask.Status.DOWNLOADING
+                    || st == DownloadTask.Status.TRANSFERRING_TO_NAS
+                    || st == DownloadTask.Status.UPLOADING_TO_NAS) {
                 sum += task.getSpeedBytesPerSec();
             }
         }
@@ -616,6 +712,14 @@ public final class DownloadTaskManager {
     }
 
     private void executeTask(final DownloadTask task) {
+        if (task.isNasPullTask()) {
+            executeNasPullTask(task);
+            return;
+        }
+        if (task.isNasUploadTask()) {
+            executeNasUploadTask(task);
+            return;
+        }
         if (task.isBtTask()) {
             executeBtTask(task);
             return;
@@ -751,6 +855,10 @@ public final class DownloadTaskManager {
                 NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
                         task, stagingDir, completed.toPath(), completed.getName(), policy, control);
                 completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
+
+            if (maybeAutoUploadCompletedPayload(task, completed, control)) {
                 return;
             }
 
@@ -971,6 +1079,11 @@ public final class DownloadTaskManager {
             if (useStaging) {
                 waitAndFinalizeStagedBtDelivery(task, stagingDir, completedPath,
                         asyncNasCopyThread.get(), asyncNasCopyResult.get(), control, reachedSeeding, stateDir);
+                return;
+            }
+
+            if (maybeAutoUploadCompletedPayload(task, completedPath, control)) {
+                BtEngine.cleanupStateDir(stateDir);
                 return;
             }
 
@@ -1209,6 +1322,10 @@ public final class DownloadTaskManager {
                 NasSequentialTransfer.TransferResult nasResult = deliverStagedPayloadToNas(
                         task, stagingDir, completed.toPath(), desiredFinalName, nasPolicy, control);
                 completeStagedTaskAndCleanup(task, stagingDir, nasResult.getFinalPath().toFile(), nasResult.getBytesTransferred());
+                return;
+            }
+
+            if (maybeAutoUploadCompletedPayload(task, completed, control)) {
                 return;
             }
 
@@ -1772,5 +1889,246 @@ public final class DownloadTaskManager {
                 consumer.accept(line);
             }
         }
+    }
+
+    // ==================== Milestone 3: NAS_PULL / NAS_UPLOAD / Auto-Upload ====================
+
+    private void executeNasPullTask(final DownloadTask task) {
+        final DownloadControl control = task.getControl();
+        try {
+            if (control.isCancelled()) {
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+
+            String remotePath = task.getNasRemotePath();
+            if (remotePath == null || remotePath.trim().isEmpty()) {
+                throw new IOException("NAS 远端文件路径为空");
+            }
+            File outDir = new File(task.getOutputDir());
+            if (!outDir.exists()) {
+                outDir.mkdirs();
+            }
+            String fileName = (task.getPreferredFilename() != null && !task.getPreferredFilename().trim().isEmpty())
+                    ? task.getPreferredFilename().trim()
+                    : SynologyPathUtil.fileName(remotePath);
+            File targetFile = new File(outDir, fileName);
+
+            task.setStatus(DownloadTask.Status.PARSING);
+            task.setStageLabel("正在连接群晖 NAS 拉取文件...");
+            task.setErrorMessage(null);
+            fireTaskUpdated(task);
+
+            ConflictPolicy policy = config.isOverwrite()
+                    ? ConflictPolicy.OVERWRITE : ConflictPolicy.RESUME_IF_MATCH;
+            final UnifiedTaskProgressListener baseTracker = new UnifiedTaskProgressListener(task, false, -1L, 0L);
+            ProgressListener tracker = new ProgressListener() {
+                @Override
+                public void onStart(String label, long totalBytes) {
+                    task.setStatus(DownloadTask.Status.DOWNLOADING);
+                    task.setStageLabel("正在从群晖 NAS 多线程拉取...");
+                    baseTracker.onStart(label, totalBytes);
+                }
+
+                @Override
+                public void onProgress(String label, long downloadedBytes, long totalBytes) {
+                    baseTracker.onProgress(label, downloadedBytes, totalBytes);
+                }
+
+                @Override
+                public void onComplete(String label, long totalBytes) {
+                    baseTracker.onComplete(label, totalBytes);
+                }
+            };
+            DirectFileService.DirectDownloadResult result = nasFileService.pullRemoteFile(
+                    config.getNas(),
+                    null,
+                    remotePath,
+                    targetFile,
+                    targetFile.getAbsolutePath(),
+                    config.getThreads(),
+                    globalDirectRateLimiter,
+                    policy,
+                    tracker,
+                    control);
+
+            File completed = result.getOutputFile();
+            long finalSize = completed.isFile() ? completed.length() : result.getBytesDownloaded();
+            task.setTargetFilePath(completed.getAbsolutePath());
+            task.setTitle(completed.getName());
+            task.setDownloadedBytes(finalSize);
+            task.setTotalBytes(finalSize);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(0);
+            task.setErrorMessage(null);
+            task.setStatus(DownloadTask.Status.COMPLETED);
+            task.setStageLabel("已从 NAS 拉取完成 (" + FormatUtils.formatBytes(finalSize) + ")");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("NAS 拉取完成: " + remotePath + " -> " + completed.getAbsolutePath());
+        } catch (DownloadPausedException e) {
+            markPaused(task);
+        } catch (DownloadCancelledException e) {
+            fireLog("NAS 拉取已取消: " + task.getTitle());
+        } catch (Exception e) {
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            if (control.isCancelled()) {
+                return;
+            }
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            task.setErrorMessage(msg);
+            task.setStageLabel("NAS 拉取失败（可点击重试）");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("NAS 拉取失败 [" + task.getTitle() + "]: " + msg);
+        } finally {
+            runningFutures.remove(task.getId());
+        }
+    }
+
+    private void executeNasUploadTask(final DownloadTask task) {
+        final DownloadControl control = task.getControl();
+        try {
+            if (control.isCancelled()) {
+                return;
+            }
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            File localPayload = (task.getTargetFilePath() != null && !task.getTargetFilePath().trim().isEmpty())
+                    ? new File(task.getTargetFilePath()) : null;
+            if (localPayload == null || !localPayload.exists()) {
+                throw new IOException("待上传的本地文件不存在: " + task.getTargetFilePath());
+            }
+            String remoteDir = (task.getNasRemotePath() != null && !task.getNasRemotePath().trim().isEmpty())
+                    ? task.getNasRemotePath() : config.getNas().getDefaultRemoteDir();
+            performRemoteNasUpload(task, localPayload, remoteDir, task.isDeleteLocalAfterNasUpload(), control);
+        } catch (DownloadPausedException e) {
+            markPaused(task);
+        } catch (DownloadCancelledException e) {
+            fireLog("NAS 上传已取消: " + task.getTitle());
+        } catch (Exception e) {
+            if (control.isPaused()) {
+                markPaused(task);
+                return;
+            }
+            if (control.isCancelled()) {
+                return;
+            }
+            task.setStatus(DownloadTask.Status.FAILED);
+            task.setSpeedBytesPerSec(0);
+            task.setEtaSeconds(-1);
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            task.setErrorMessage(msg);
+            task.setStageLabel("NAS 上传失败（可点击重试）");
+            persistTasks();
+            fireTaskUpdated(task);
+            fireLog("NAS 上传失败 [" + task.getTitle() + "]: " + msg);
+        } finally {
+            runningFutures.remove(task.getId());
+        }
+    }
+
+    private boolean shouldAutoUploadToNas(DownloadTask task) {
+        NasConfig nas = config.getNas();
+        if (nas == null || !nas.isConfigured() || nas.getProtocol() == NasConfig.NasProtocol.SMB_STAGING) {
+            return false;
+        }
+        if (task.isNasRemoteUploaded()) {
+            return false;
+        }
+        return task.isUploadToNasAfterDownload() || nas.isAutoUploadAfterDownload();
+    }
+
+    private boolean maybeAutoUploadCompletedPayload(DownloadTask task,
+                                                    File completedLocal,
+                                                    DownloadControl control) throws IOException {
+        if (!shouldAutoUploadToNas(task) || completedLocal == null || !completedLocal.exists()) {
+            return false;
+        }
+        long localSize = completedLocal.isFile() ? completedLocal.length() : Math.max(0L, task.getTotalBytes());
+        task.setTargetFilePath(completedLocal.getAbsolutePath());
+        task.setDownloadedBytes(localSize);
+        task.setTotalBytes(localSize);
+        task.setDownloadPhaseCompleted(true);
+        persistTasks();
+
+        String remoteDir = (task.getNasRemotePath() != null && !task.getNasRemotePath().trim().isEmpty())
+                ? task.getNasRemotePath() : config.getNas().getDefaultRemoteDir();
+        boolean deleteLocal = task.isDeleteLocalAfterNasUpload() || config.getNas().isDeleteLocalAfterUpload();
+        performRemoteNasUpload(task, completedLocal, remoteDir, deleteLocal, control);
+        return true;
+    }
+
+    private void performRemoteNasUpload(DownloadTask task,
+                                        File localPayload,
+                                        String remoteDir,
+                                        boolean deleteLocalAfterUpload,
+                                        DownloadControl control) throws IOException {
+        long size = localPayload.isFile() ? localPayload.length() : Math.max(0L, task.getTotalBytes());
+        task.setStatus(DownloadTask.Status.UPLOADING_TO_NAS);
+        task.setNasTotalBytes(size);
+        task.setNasTransferredBytes(0L);
+        task.setSpeedBytesPerSec(0);
+        task.setEtaSeconds(-1);
+        task.setStageLabel("正在上传至群晖 NAS (" + remoteDir + ")...");
+        persistTasks();
+        fireTaskUpdated(task);
+
+        SynologyFileStationClient.UploadResult uploaded = nasFileService.uploadPayload(
+                config.getNas(),
+                null,
+                localPayload.toPath(),
+                remoteDir,
+                localPayload.getName(),
+                config.getNas().getConflictPolicy(),
+                control,
+                (transferred, total, speed) -> {
+                    task.setNasTransferredBytes(transferred);
+                    if (total > 0L) {
+                        task.setNasTotalBytes(total);
+                    }
+                    task.setSpeedBytesPerSec(speed);
+                    if (speed > 0.0 && total > transferred) {
+                        task.setEtaSeconds((long) ((total - transferred) / speed));
+                    } else {
+                        task.setEtaSeconds(0);
+                    }
+                    task.setStageLabel("上传 NAS 中 · " + FormatUtils.formatBytes(transferred)
+                            + (total > 0L ? " / " + FormatUtils.formatBytes(total) : ""));
+                    fireTaskUpdated(task);
+                });
+
+        // Only delete local file AFTER upload is verified complete and not skipped
+        if (deleteLocalAfterUpload && !uploaded.isSkipped()) {
+            NasStagingPipeline.deleteRecursivelyQuietly(localPayload.toPath());
+        }
+
+        long finalBytes = uploaded.getBytesUploaded() > 0L ? uploaded.getBytesUploaded() : size;
+        task.setNasRemotePath(uploaded.getRemotePath());
+        task.setNasRemoteUploaded(true);
+        task.setNasTransferredBytes(finalBytes);
+        task.setNasTotalBytes(finalBytes);
+        task.setSpeedBytesPerSec(0);
+        task.setEtaSeconds(0);
+        task.setErrorMessage(null);
+        task.setStatus(DownloadTask.Status.COMPLETED);
+        task.setStageLabel(uploaded.isSkipped()
+                ? "NAS 已存在同名文件（已跳过）"
+                : ("已同步至 NAS: " + uploaded.getRemotePath()
+                + (deleteLocalAfterUpload ? "（已清理本地）" : "")));
+        persistTasks();
+        fireTaskUpdated(task);
+        fireLog("NAS 上传完成: " + uploaded.getRemotePath());
     }
 }
