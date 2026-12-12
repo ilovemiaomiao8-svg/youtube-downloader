@@ -46,6 +46,9 @@ public final class GuiConfig {
     private boolean blockPrivateNet = false;
     private boolean autoCheckUpdates = true;
     private String skippedUpdateVersion = "";
+    private boolean minimizeToTrayOnClose = true;
+    private boolean desktopNotificationsEnabled = true;
+    private boolean clipboardMonitorEnabled = false;
     private BtConfig bt = new BtConfig();
     private NasConfig nas = new NasConfig();
 
@@ -297,6 +300,30 @@ public final class GuiConfig {
 
     public void setSkippedUpdateVersion(String skippedUpdateVersion) {
         this.skippedUpdateVersion = skippedUpdateVersion != null ? skippedUpdateVersion.trim() : "";
+    }
+
+    public boolean isMinimizeToTrayOnClose() {
+        return minimizeToTrayOnClose;
+    }
+
+    public void setMinimizeToTrayOnClose(boolean minimizeToTrayOnClose) {
+        this.minimizeToTrayOnClose = minimizeToTrayOnClose;
+    }
+
+    public boolean isDesktopNotificationsEnabled() {
+        return desktopNotificationsEnabled;
+    }
+
+    public void setDesktopNotificationsEnabled(boolean desktopNotificationsEnabled) {
+        this.desktopNotificationsEnabled = desktopNotificationsEnabled;
+    }
+
+    public boolean isClipboardMonitorEnabled() {
+        return clipboardMonitorEnabled;
+    }
+
+    public void setClipboardMonitorEnabled(boolean clipboardMonitorEnabled) {
+        this.clipboardMonitorEnabled = clipboardMonitorEnabled;
     }
 
     public BtConfig getBt() {

@@ -62,6 +62,9 @@ public final class SettingsPanel extends VBox {
     private final TextField cookiesField;
     private final TextField ffmpegField;
     private final CheckBox overwriteCheck;
+    private final CheckBox minimizeToTrayCheck;
+    private final CheckBox desktopNotifyCheck;
+    private final CheckBox clipboardMonitorCheck;
     private final Label biliStatusLabel;
     private final Label savedToastLabel;
 
@@ -194,6 +197,15 @@ public final class SettingsPanel extends VBox {
         overwriteCheck = new CheckBox(I18n.t("settings.conflict.overwrite"));
         overwriteCheck.setSelected(config.isOverwrite());
         addRow(perfGrid, r++, I18n.t("settings.conflict.label"), overwriteCheck);
+
+        minimizeToTrayCheck = new CheckBox(I18n.t("settings.desktop.minimize_tray"));
+        minimizeToTrayCheck.setSelected(config.isMinimizeToTrayOnClose());
+        desktopNotifyCheck = new CheckBox(I18n.t("settings.desktop.notifications"));
+        desktopNotifyCheck.setSelected(config.isDesktopNotificationsEnabled());
+        clipboardMonitorCheck = new CheckBox(I18n.t("settings.desktop.clipboard"));
+        clipboardMonitorCheck.setSelected(config.isClipboardMonitorEnabled());
+        VBox desktopChecks = new VBox(6, minimizeToTrayCheck, desktopNotifyCheck, clipboardMonitorCheck);
+        addRow(perfGrid, r++, I18n.t("settings.desktop.label"), desktopChecks);
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.perf"), perfGrid));
 
@@ -548,6 +560,9 @@ public final class SettingsPanel extends VBox {
         threadsSpinner.getValueFactory().setValue(config.getThreads());
         concurrentSpinner.getValueFactory().setValue(config.getMaxConcurrentTasks());
         overwriteCheck.setSelected(config.isOverwrite());
+        minimizeToTrayCheck.setSelected(config.isMinimizeToTrayOnClose());
+        desktopNotifyCheck.setSelected(config.isDesktopNotificationsEnabled());
+        clipboardMonitorCheck.setSelected(config.isClipboardMonitorEnabled());
         selectProxyMode(config.getProxyMode());
         proxyUrlField.setText(config.getManualProxyUrl());
         proxyUrlField.setDisable(proxyModeCombo.getSelectionModel().getSelectedIndex() != 1);
@@ -705,6 +720,9 @@ public final class SettingsPanel extends VBox {
         config.setCookiesPath(cookiesField.getText().trim());
         config.setFfmpegPath(ffmpegField.getText().trim());
         config.setOverwrite(overwriteCheck.isSelected());
+        config.setMinimizeToTrayOnClose(minimizeToTrayCheck.isSelected());
+        config.setDesktopNotificationsEnabled(desktopNotifyCheck.isSelected());
+        config.setClipboardMonitorEnabled(clipboardMonitorCheck.isSelected());
         config.setDirectMaxDownBytesPerSec(directMaxRate);
         config.setBlockPrivateNet(blockPrivateNetCheck.isSelected());
         config.setAutoCheckUpdates(autoCheckUpdatesCheck.isSelected());

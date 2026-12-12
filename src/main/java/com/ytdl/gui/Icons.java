@@ -49,29 +49,46 @@ public final class Icons {
      * Renders a crisp HiDPI app icon Image suitable for Stage.getIcons().
      */
     public static Image createStageIcon() {
-        int size = 64;
+        return Theme.toFxImage(createAppIconBufferedImage(64));
+    }
+
+    /**
+     * Renders an AWT BufferedImage suitable for {@link java.awt.TrayIcon}.
+     */
+    public static java.awt.image.BufferedImage createAppIconBufferedImage(int size) {
+        int s = Math.max(16, size);
         java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(
-                size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                s, s, java.awt.image.BufferedImage.TYPE_INT_ARGB);
         java.awt.Graphics2D g2 = bi.createGraphics();
         try {
             g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
                     java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setPaint(new java.awt.GradientPaint(
                     0, 0, new java.awt.Color(0x3B, 0x82, 0xF6),
-                    size, size, new java.awt.Color(0x63, 0x66, 0xF1)));
-            g2.fillRoundRect(2, 2, size - 4, size - 4, 18, 18);
+                    s, s, new java.awt.Color(0x63, 0x66, 0xF1)));
+            int pad = Math.max(1, s / 32);
+            int arc = Math.max(4, (int) Math.round(s * 0.28));
+            g2.fillRoundRect(pad, pad, s - pad * 2, s - pad * 2, arc, arc);
 
             g2.setColor(java.awt.Color.WHITE);
+            float stroke = Math.max(1.8f, s * 0.082f);
             g2.setStroke(new java.awt.BasicStroke(
-                    5.2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
-            g2.drawLine(32, 16, 32, 39);
-            g2.drawLine(20, 29, 32, 41);
-            g2.drawLine(44, 29, 32, 41);
-            g2.drawLine(17, 49, 47, 49);
+                    stroke, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+            int cx = s / 2;
+            int topY = (int) Math.round(s * 0.25);
+            int tipY = (int) Math.round(s * 0.63);
+            int wingY = (int) Math.round(s * 0.45);
+            int wingDx = (int) Math.round(s * 0.19);
+            int barY = (int) Math.round(s * 0.77);
+            int barHalf = (int) Math.round(s * 0.23);
+            g2.drawLine(cx, topY, cx, tipY);
+            g2.drawLine(cx - wingDx, wingY, cx, tipY + 1);
+            g2.drawLine(cx + wingDx, wingY, cx, tipY + 1);
+            g2.drawLine(cx - barHalf, barY, cx + barHalf, barY);
         } finally {
             g2.dispose();
         }
-        return Theme.toFxImage(bi);
+        return bi;
     }
 
     public static Node download(double size, Color color) {

@@ -9,9 +9,11 @@ import com.ytdl.download.ChecksumVerifier;
 import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.InputClassifier;
+import com.ytdl.update.PortableSelfUpdater;
 import com.ytdl.update.UpdateChecker;
 import com.ytdl.update.UpdateInfo;
 import com.ytdl.util.FormatUtils;
+import com.ytdl.util.PowerActionManager;
 import com.ytdl.youtube.VideoInfo;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -70,6 +72,11 @@ public final class MainWindow {
     private static final AtomicReference<CliOptions> PENDING_OPTIONS = new AtomicReference<>();
     private static final AtomicReference<MainWindow> ACTIVE_WINDOW = new AtomicReference<>();
     private static final AtomicReference<UpdateInfo> DETECTED_UPDATE = new AtomicReference<>();
+    private static final AtomicReference<TrayManager> TRAY_MANAGER = new AtomicReference<>();
+    private static final Set<String> NOTIFIED_COMPLETED_IDS = ConcurrentHashMap.newKeySet();
+    private static volatile boolean INITIAL_COMPLETED_SEEDED = false;
+    private static volatile boolean HAD_ACTIVE_TASKS = false;
+    private static volatile PowerActionManager.PostQueueAction POST_QUEUE_ACTION = PowerActionManager.PostQueueAction.NONE;
 
     private enum NavPage {
         ALL_TASKS,
@@ -118,8 +125,11 @@ public final class MainWindow {
     private final Label sidebarActiveHint;
     private final Theme.PillBadge engineBadge;
     private final Button snailModeBtn;
+    private final Button clipboardWatchBtn;
     private final Button biliStatusBtn;
     private final Button updateAlertBtn;
+    private final ComboBox<String> postQueueActionCombo;
+    private final ClipboardWatcher clipboardWatcher;
 
     // Workspace pages
     private final VBox downloadsPage;
@@ -177,6 +187,9 @@ public final class MainWindow {
         @Override
         public void start(Stage primaryStage) {
             Theme.installApplicationTheme();
+            if (TrayManager.isSupported()) {
+                Platform.setImplicitExit(false);
+            }
             CliOptions opts = PENDING_OPTIONS.getAndSet(null);
             GuiConfig cfg = GuiConfig.load(opts);
             I18n.apply(cfg.getLanguageMode());
@@ -331,6 +344,18 @@ public final class MainWindow {
             updateSidebarMetrics(taskManager.getTasks());
         });
 
+        clipboardWatchBtn = new Button();
+        clipboardWatchBtn.getStyleClass().add("sidebar-pill");
+        clipboardWatchBtn.setMaxWidth(Double.MAX_VALUE);
+        clipboardWatchBtn.setGraphicTextGap(8);
+        clipboardWatchBtn.setTooltip(new Tooltip(I18n.t("dock.clipboard.tooltip")));
+        clipboardWatchBtn.setOnAction(e -> {
+            boolean next = !config.isClipboardMonitorEnabled();
+            config.setClipboardMonitorEnabled(next);
+            config.save();
+            applyClipboardWatcherState();
+        });
+
         biliStatusBtn = new Button();
         biliStatusBtn.getStyleClass().add("sidebar-pill");
         biliStatusBtn.setMaxWidth(Double.MAX_VALUE);
@@ -366,7 +391,7 @@ public final class MainWindow {
             reloadForLanguageChange();
         });
 
-        statusDock.getChildren().addAll(speedCard, engineBadge, updateAlertBtn, snailModeBtn, biliStatusBtn, langQuickBtn);
+        statusDock.getChildren().addAll(speedCard, engineBadge, updateAlertBtn, snailModeBtn, clipboardWatchBtn, biliStatusBtn, langQuickBtn);
         sidebar.setBottom(statusDock);
         root.setLeft(sidebar);
 
@@ -402,7 +427,27 @@ public final class MainWindow {
         openOutBtn.setGraphicTextGap(6);
         openOutBtn.setOnAction(e -> openDefaultOutputDirectory());
 
-        topBar.getChildren().addAll(pageHeadingLabel, topSpacer, pauseAllBtn, resumeAllBtn, clearDoneBtn, openOutBtn);
+        postQueueActionCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("power.combo.none"),
+                I18n.t("power.combo.sleep"),
+                I18n.t("power.combo.shutdown")
+        ));
+        postQueueActionCombo.getStyleClass().add("dark-combo");
+        postQueueActionCombo.setPrefWidth(148);
+        postQueueActionCombo.setTooltip(new Tooltip(I18n.t("power.combo.tooltip")));
+        syncPostQueueCombo();
+        postQueueActionCombo.setOnAction(e -> {
+            int idx = postQueueActionCombo.getSelectionModel().getSelectedIndex();
+            if (idx == 1) {
+                POST_QUEUE_ACTION = PowerActionManager.PostQueueAction.SLEEP;
+            } else if (idx == 2) {
+                POST_QUEUE_ACTION = PowerActionManager.PostQueueAction.SHUTDOWN;
+            } else {
+                POST_QUEUE_ACTION = PowerActionManager.PostQueueAction.NONE;
+            }
+        });
+
+        topBar.getChildren().addAll(pageHeadingLabel, topSpacer, postQueueActionCombo, pauseAllBtn, resumeAllBtn, clearDoneBtn, openOutBtn);
 
         // Floating Command Composer Card
         composerCard = new VBox(0);
@@ -679,6 +724,7 @@ public final class MainWindow {
                 () -> {
                     refreshOutputDirChip();
                     refreshSidebarStatus();
+                    applyClipboardWatcherState();
                     synologyNasPanel.refreshHeaderFromConfig();
                     refreshAutoUploadNasButton();
                     appendLog(I18n.t("log.settings_updated", config.getThreads(), config.getMaxConcurrentTasks()));
@@ -708,34 +754,65 @@ public final class MainWindow {
             stage.setScene(scene);
         }
 
+        if (!INITIAL_COMPLETED_SEEDED) {
+            INITIAL_COMPLETED_SEEDED = true;
+            for (DownloadTask t : taskManager.getTasks()) {
+                if (t.getStatus() == DownloadTask.Status.COMPLETED && t.getId() != null) {
+                    NOTIFIED_COMPLETED_IDS.add(t.getId());
+                }
+            }
+        }
+
+        ensureTrayInitialized();
+
+        clipboardWatcher = new ClipboardWatcher(
+                detected -> ClipboardToastDialog.show(
+                        detected,
+                        url -> {
+                            restoreMainWindow();
+                            switchPage(NavPage.ALL_TASKS);
+                            urlField.setText(url);
+                            appendLog(I18n.t("log.clipboard.download", url));
+                            quickDownload();
+                        },
+                        url -> {
+                            restoreMainWindow();
+                            switchPage(NavPage.SYNOLOGY_NAS);
+                            synologyNasPanel.prefillDownloadStationUrl(url);
+                            appendLog(I18n.t("log.clipboard.nas", url));
+                        }
+                ),
+                candidateUrl -> {
+                    if (candidateUrl == null || candidateUrl.isEmpty()) {
+                        return true;
+                    }
+                    String curField = urlField.getText() != null ? urlField.getText().trim() : "";
+                    if (candidateUrl.equals(curField)) {
+                        return true;
+                    }
+                    for (DownloadTask t : taskManager.getTasks()) {
+                        if (candidateUrl.equals(t.getUrl()) && t.isActive()) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+        );
+        applyClipboardWatcherState();
+
         uiRefreshTimeline = new Timeline(new KeyFrame(Duration.millis(100), e -> flushDirtyTaskCards()));
         uiRefreshTimeline.setCycleCount(Timeline.INDEFINITE);
         uiRefreshTimeline.play();
 
         stage.setOnCloseRequest(e -> {
             e.consume();
-            uiRefreshTimeline.stop();
-            stage.hide();
-            Thread shutdownThread = new Thread(() -> {
-                try {
-                    taskManager.shutdown();
-                } catch (Exception ignored) {
-                }
-                Platform.exit();
-                System.exit(0);
-            }, "ytdl-gui-shutdown");
-            shutdownThread.setDaemon(true);
-            shutdownThread.start();
-
-            Thread watchdog = new Thread(() -> {
-                try {
-                    Thread.sleep(2500L);
-                } catch (InterruptedException ignored) {
-                }
-                Runtime.getRuntime().halt(0);
-            }, "ytdl-gui-exit-watchdog");
-            watchdog.setDaemon(true);
-            watchdog.start();
+            TrayManager tray = TRAY_MANAGER.get();
+            if (config.isMinimizeToTrayOnClose() && tray != null && tray.isInstalled()) {
+                stage.hide();
+                tray.showMinimizedToTrayNoticeOnce();
+                return;
+            }
+            performGracefulShutdown(null);
         });
 
         refreshSidebarStatus();
@@ -805,8 +882,12 @@ public final class MainWindow {
         if (info == null) {
             return;
         }
-        UpdateDialog.Action action = UpdateDialog.showDialog(stage, info);
-        if (action == UpdateDialog.Action.DOWNLOAD_PORTABLE && info.hasDirectAssetDownload()) {
+        UpdateDialog.DialogResult dialogResult = UpdateDialog.showDialog(stage, info, config.resolveProxyConfig());
+        UpdateDialog.Action action = dialogResult.getAction();
+        if (action == UpdateDialog.Action.APPLY_PORTABLE_RESTART && dialogResult.getPreparedUpdate() != null) {
+            appendLog(I18n.t("log.update.applying", info.getLatestVersion()));
+            performGracefulShutdown(dialogResult.getPreparedUpdate());
+        } else if (action == UpdateDialog.Action.DOWNLOAD_PORTABLE && info.hasDirectAssetDownload()) {
             taskManager.enqueueDirect(
                     info.getAssetDownloadUrl(),
                     null,
@@ -825,12 +906,152 @@ public final class MainWindow {
         }
     }
 
+    private void ensureTrayInitialized() {
+        TrayManager existing = TRAY_MANAGER.get();
+        if (existing != null) {
+            existing.refreshLocale();
+            return;
+        }
+        TrayManager manager = new TrayManager(new TrayManager.Callbacks() {
+            @Override
+            public void onShowWindow() {
+                MainWindow w = ACTIVE_WINDOW.get();
+                if (w != null) {
+                    w.restoreMainWindow();
+                }
+            }
+
+            @Override
+            public void onPauseAll() {
+                MainWindow w = ACTIVE_WINDOW.get();
+                if (w != null) {
+                    w.taskManager.pauseAll();
+                }
+            }
+
+            @Override
+            public void onResumeAll() {
+                MainWindow w = ACTIVE_WINDOW.get();
+                if (w != null) {
+                    w.taskManager.resumeAll();
+                }
+            }
+
+            @Override
+            public void onToggleSnailMode() {
+                MainWindow w = ACTIVE_WINDOW.get();
+                if (w != null) {
+                    w.taskManager.setSnailModeEnabled(!w.taskManager.isSnailModeEnabled());
+                    w.refreshSnailModeButton();
+                    w.updateSidebarMetrics(w.taskManager.getTasks());
+                }
+            }
+
+            @Override
+            public void onExitApp() {
+                MainWindow w = ACTIVE_WINDOW.get();
+                if (w != null) {
+                    w.performGracefulShutdown(null);
+                }
+            }
+        });
+        if (TRAY_MANAGER.compareAndSet(null, manager)) {
+            manager.install();
+        }
+    }
+
+    private void restoreMainWindow() {
+        if (!stage.isShowing()) {
+            stage.show();
+        }
+        if (stage.isIconified()) {
+            stage.setIconified(false);
+        }
+        stage.toFront();
+        stage.requestFocus();
+    }
+
+    private void applyClipboardWatcherState() {
+        boolean on = config.isClipboardMonitorEnabled();
+        if (clipboardWatcher != null) {
+            clipboardWatcher.setEnabled(on);
+        }
+        if (clipboardWatchBtn != null) {
+            clipboardWatchBtn.getStyleClass().remove("chip-btn-cyan");
+            if (on) {
+                clipboardWatchBtn.setGraphic(Icons.dot(8, Theme.ACCENT_CYAN));
+                clipboardWatchBtn.setText(I18n.t("dock.clipboard.on"));
+                clipboardWatchBtn.setTextFill(Theme.ACCENT_CYAN);
+                clipboardWatchBtn.getStyleClass().add("chip-btn-cyan");
+            } else {
+                clipboardWatchBtn.setGraphic(Icons.dot(8, Theme.TEXT_MUTED));
+                clipboardWatchBtn.setText(I18n.t("dock.clipboard.off"));
+                clipboardWatchBtn.setTextFill(Theme.TEXT_SECONDARY);
+            }
+        }
+    }
+
+    private void syncPostQueueCombo() {
+        if (postQueueActionCombo == null) {
+            return;
+        }
+        if (POST_QUEUE_ACTION == PowerActionManager.PostQueueAction.SLEEP) {
+            postQueueActionCombo.getSelectionModel().select(1);
+        } else if (POST_QUEUE_ACTION == PowerActionManager.PostQueueAction.SHUTDOWN) {
+            postQueueActionCombo.getSelectionModel().select(2);
+        } else {
+            postQueueActionCombo.getSelectionModel().select(0);
+        }
+    }
+
+    private void performGracefulShutdown(final PortableSelfUpdater.PreparedUpdate pendingSelfUpdate) {
+        uiRefreshTimeline.stop();
+        if (clipboardWatcher != null) {
+            clipboardWatcher.stop();
+        }
+        TrayManager tray = TRAY_MANAGER.getAndSet(null);
+        if (tray != null) {
+            tray.dispose();
+        }
+        stage.hide();
+
+        Thread shutdownThread = new Thread(() -> {
+            try {
+                taskManager.shutdown();
+            } catch (Exception ignored) {
+            }
+            if (pendingSelfUpdate != null) {
+                try {
+                    new PortableSelfUpdater(config.resolveProxyConfig()).launchUpdaterScript(pendingSelfUpdate);
+                } catch (Exception ignored) {
+                }
+            }
+            Platform.exit();
+            System.exit(0);
+        }, "ytdl-gui-shutdown");
+        shutdownThread.setDaemon(true);
+        shutdownThread.start();
+
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(2500L);
+            } catch (InterruptedException ignored) {
+            }
+            Runtime.getRuntime().halt(0);
+        }, "ytdl-gui-exit-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+    }
+
     /**
      * Rebuilds the UI in-place on the same Stage when the user switches language,
      * preserving active downloads, window geometry, logs, and current page.
      */
     private void reloadForLanguageChange() {
         uiRefreshTimeline.stop();
+        if (clipboardWatcher != null) {
+            clipboardWatcher.stop();
+        }
         synologyNasPanel.onWorkspaceVisibilityChanged(false);
         I18n.apply(config.getLanguageMode());
         new MainWindow(stage, config, taskManager, currentPage, logArea.getText(), urlField.getText());
@@ -1649,6 +1870,13 @@ public final class MainWindow {
         for (DownloadTask t : allTasks) {
             if (t.getStatus() == DownloadTask.Status.COMPLETED) {
                 completed++;
+                if (t.getId() != null && NOTIFIED_COMPLETED_IDS.add(t.getId())) {
+                    TrayManager tray = TRAY_MANAGER.get();
+                    if (tray != null && config.isDesktopNotificationsEnabled()) {
+                        tray.showNotification(I18n.t("tray.notify.done_title"),
+                                I18n.t("tray.notify.task_done", t.getTitle()));
+                    }
+                }
             } else {
                 activeOrPaused++;
             }
@@ -1695,6 +1923,44 @@ public final class MainWindow {
                         ? I18n.t("dock.hint.paused", activeOrPaused)
                         : I18n.t("dock.hint.ready"));
             }
+        }
+
+        if (running > 0) {
+            HAD_ACTIVE_TASKS = true;
+        } else if (HAD_ACTIVE_TASKS) {
+            HAD_ACTIVE_TASKS = false;
+            if (completed > 0 && config.isDesktopNotificationsEnabled()) {
+                TrayManager tray = TRAY_MANAGER.get();
+                if (tray != null) {
+                    tray.showNotification(I18n.t("tray.notify.done_title"), I18n.t("tray.notify.all_done"));
+                }
+            }
+            PowerActionManager.PostQueueAction pendingPower = POST_QUEUE_ACTION;
+            if (pendingPower != PowerActionManager.PostQueueAction.NONE) {
+                POST_QUEUE_ACTION = PowerActionManager.PostQueueAction.NONE;
+                syncPostQueueCombo();
+                Platform.runLater(() -> triggerPostQueuePowerAction(pendingPower));
+            }
+        }
+    }
+
+    private void triggerPostQueuePowerAction(PowerActionManager.PostQueueAction action) {
+        if (action == null || action == PowerActionManager.PostQueueAction.NONE) {
+            return;
+        }
+        restoreMainWindow();
+        boolean proceed = PowerActionCountdownDialog.awaitConfirmation(stage, action);
+        if (!proceed) {
+            appendLog(I18n.t("log.power.cancelled"));
+            return;
+        }
+        try {
+            appendLog(I18n.t("log.power.executing", action.name()));
+            PowerActionManager.execute(action);
+        } catch (Exception ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            appendLog(I18n.t("log.power.fail", msg));
+            Theme.showError(stage, I18n.t("power.dialog.title"), I18n.t("log.power.fail", msg));
         }
     }
 
