@@ -1,193 +1,156 @@
 package com.ytdl.gui;
 
 import com.ytdl.nas.security.NasTlsException;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextArea;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JDialog;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import javax.swing.JTextArea;
-import javax.swing.SwingUtilities;
-import java.awt.BorderLayout;
-import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.Window;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
 /**
- * Modal TOFU (Trust-On-First-Use) TLS certificate fingerprint confirmation dialog for Synology NAS.
- * Displays a prominent red warning banner if a previously pinned SHA-256 fingerprint has changed.
+ * Bilingual modal TOFU TLS certificate fingerprint confirmation dialog for Synology NAS.
  */
-public final class NasCertTrustDialog extends JDialog {
+public final class NasCertTrustDialog {
 
     private boolean trusted = false;
+    private final Stage stage;
 
-    private NasCertTrustDialog(Window owner, NasTlsException tlsException) {
-        super(owner,
-                tlsException.isFingerprintChanged() ? "警告：群晖 NAS 证书指纹已变更" : "验证群晖 NAS 自签名证书",
-                ModalityType.APPLICATION_MODAL);
-        buildUi(tlsException);
-        pack();
-        setMinimumSize(new Dimension(560, 380));
-        setLocationRelativeTo(owner);
+    private NasCertTrustDialog(Window owner, NasTlsException ex) {
+        this.stage = new Stage();
+        stage.setTitle(ex.isFingerprintChanged()
+                ? I18n.t("nas_cert.title_changed") : I18n.t("nas_cert.title_new"));
+        stage.initModality(Modality.APPLICATION_MODAL);
+        if (owner != null) {
+            stage.initOwner(owner);
+        }
+        Theme.applyStageIcon(stage);
+
+        VBox root = new VBox(14);
+        root.setPadding(new Insets(18, 20, 18, 20));
+        root.getStyleClass().add("app-canvas");
+
+        VBox banner = new VBox(4);
+        banner.getStyleClass().add(ex.isFingerprintChanged() ? "notice-bar-red" : "notice-bar-amber");
+        Label bannerTitle = new Label(ex.isFingerprintChanged()
+                ? I18n.t("nas_cert.banner_changed_title")
+                : I18n.t("nas_cert.banner_new_title"));
+        bannerTitle.setStyle("-fx-font-weight: bold; -fx-font-size: 13px;");
+        bannerTitle.setTextFill(ex.isFingerprintChanged() ? Theme.PILL_RED_FG : Theme.PILL_AMBER_FG);
+
+        Label bannerSub = new Label(ex.isFingerprintChanged()
+                ? I18n.t("nas_cert.banner_changed_sub")
+                : I18n.t("nas_cert.banner_new_sub"));
+        bannerSub.setWrapText(true);
+        bannerSub.setStyle("-fx-font-size: 12px;");
+        bannerSub.setTextFill(Theme.TEXT_PRIMARY);
+        banner.getChildren().addAll(bannerTitle, bannerSub);
+
+        VBox detailsCard = new VBox(8);
+        detailsCard.getStyleClass().add("surface-card");
+        detailsCard.setPadding(new Insets(14, 16, 14, 16));
+        VBox.setVgrow(detailsCard, Priority.ALWAYS);
+
+        detailsCard.getChildren().addAll(
+                detailRow(I18n.t("nas_cert.row.target"), ex.getHost() + (ex.getPort() > 0 ? ":" + ex.getPort() : "")),
+                detailRow(I18n.t("nas_cert.row.subject"), fallback(ex.getSubjectDn(), I18n.t("nas_cert.unknown_paren"))),
+                detailRow(I18n.t("nas_cert.row.issuer"), fallback(ex.getIssuerDn(), I18n.t("nas_cert.unknown_paren"))),
+                detailRow(I18n.t("nas_cert.row.validity"),
+                        formatDate(ex.getNotBefore()) + I18n.t("nas_cert.validity_sep") + formatDate(ex.getNotAfter()))
+        );
+
+        Label fpLbl = new Label(ex.isFingerprintChanged() ? I18n.t("nas_cert.fp_new") : I18n.t("nas_cert.fp_cur"));
+        fpLbl.getStyleClass().add("form-label");
+        fpLbl.setPadding(new Insets(6, 0, 0, 0));
+        detailsCard.getChildren().addAll(fpLbl,
+                createMonoBox(ex.getSha256Fingerprint(), ex.isFingerprintChanged() ? "#FDA4AF" : "#22D3EE"));
+
+        if (ex.isFingerprintChanged() && !ex.getExpectedFingerprint().isEmpty()) {
+            Label oldLbl = new Label(I18n.t("nas_cert.fp_old"));
+            oldLbl.getStyleClass().add("form-label");
+            oldLbl.setPadding(new Insets(4, 0, 0, 0));
+            detailsCard.getChildren().addAll(oldLbl, createMonoBox(ex.getExpectedFingerprint(), "#94A3B8"));
+        }
+
+        HBox footer = new HBox(10);
+        footer.setAlignment(Pos.CENTER_RIGHT);
+
+        Button cancelBtn = Theme.secondaryButton(I18n.t("nas_cert.cancel"));
+        cancelBtn.setOnAction(e -> {
+            trusted = false;
+            stage.close();
+        });
+
+        Button trustBtn = ex.isFingerprintChanged()
+                ? Theme.dangerButton(I18n.t("nas_cert.trust_changed"))
+                : Theme.primaryButton(I18n.t("nas_cert.trust_new"));
+        trustBtn.setOnAction(e -> {
+            trusted = true;
+            stage.close();
+        });
+
+        footer.getChildren().addAll(cancelBtn, trustBtn);
+        root.getChildren().addAll(banner, detailsCard, footer);
+
+        Scene scene = new Scene(root, 600, ex.isFingerprintChanged() ? 470 : 410);
+        Theme.applyStylesheet(scene);
+        stage.setScene(scene);
+        stage.setMinWidth(540);
+        stage.setMinHeight(380);
     }
 
-    public static boolean showAndConfirm(Component parent, NasTlsException tlsException) {
+    public static boolean showAndConfirm(Window owner, NasTlsException tlsException) {
         if (tlsException == null) {
             return false;
         }
-        Window owner = parent != null ? SwingUtilities.getWindowAncestor(parent) : null;
         NasCertTrustDialog dialog = new NasCertTrustDialog(owner, tlsException);
-        dialog.setVisible(true);
+        dialog.stage.showAndWait();
         return dialog.trusted;
     }
 
-    private void buildUi(NasTlsException ex) {
-        JPanel root = new JPanel(new BorderLayout(0, 14));
-        root.setBackground(Theme.BG_CANVAS);
-        root.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
+    private static HBox detailRow(String key, String value) {
+        HBox row = new HBox(10);
+        row.setAlignment(Pos.CENTER_LEFT);
+        Label k = new Label(key);
+        k.setMinWidth(130);
+        k.setPrefWidth(130);
+        k.setStyle("-fx-font-size: 12px; -fx-font-weight: bold;");
+        k.setTextFill(Theme.TEXT_MUTED);
 
-        // Top banner
-        Theme.RoundedCardPanel banner = new Theme.RoundedCardPanel(10);
-        banner.setLayout(new BoxLayout(banner, BoxLayout.Y_AXIS));
-        banner.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-        if (ex.isFingerprintChanged()) {
-            banner.setBackground(Theme.PILL_RED_BG);
-            banner.setBorderColor(Theme.ACCENT_RED);
-            JLabel title = new JLabel("严重警告：服务器证书 SHA-256 指纹与此前固定的指纹不一致！");
-            title.setFont(Theme.FONT_BODY_BOLD);
-            title.setForeground(Theme.PILL_RED_FG);
-            title.setAlignmentX(Component.LEFT_ALIGNMENT);
-            JLabel sub = new JLabel("<html>若您刚刚在群晖 DSM 中续期或更换了证书，可确认后重新固定；否则可能存在局域网中间人攻击风险，请勿轻易信任。</html>");
-            sub.setFont(Theme.FONT_SMALL);
-            sub.setForeground(Theme.TEXT_PRIMARY);
-            sub.setAlignmentX(Component.LEFT_ALIGNMENT);
-            banner.add(title);
-            banner.add(Box.createVerticalStrut(4));
-            banner.add(sub);
-        } else {
-            banner.setBackground(Theme.PILL_AMBER_BG);
-            banner.setBorderColor(Theme.ACCENT_AMBER);
-            JLabel title = new JLabel("首次连接：检测到群晖 NAS 使用自签名 HTTPS 证书");
-            title.setFont(Theme.FONT_BODY_BOLD);
-            title.setForeground(Theme.PILL_AMBER_FG);
-            title.setAlignmentX(Component.LEFT_ALIGNMENT);
-            JLabel sub = new JLabel("<html>请核对下方证书指纹。点击“信任并固定指纹”后，本软件将仅对该 NAS 主机采用 SHA-256 指纹固定（TOFU），不会降低任何全局 HTTPS 安全性。</html>");
-            sub.setFont(Theme.FONT_SMALL);
-            sub.setForeground(Theme.TEXT_PRIMARY);
-            sub.setAlignmentX(Component.LEFT_ALIGNMENT);
-            banner.add(title);
-            banner.add(Box.createVerticalStrut(4));
-            banner.add(sub);
-        }
-        root.add(banner, BorderLayout.NORTH);
+        Label v = new Label(value);
+        v.setStyle("-fx-font-size: 12px;");
+        v.setTextFill(Theme.TEXT_PRIMARY);
+        v.setWrapText(true);
+        HBox.setHgrow(v, Priority.ALWAYS);
 
-        // Certificate details card
-        Theme.RoundedCardPanel detailsCard = new Theme.RoundedCardPanel(10);
-        detailsCard.setLayout(new BoxLayout(detailsCard, BoxLayout.Y_AXIS));
-        detailsCard.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-
-        addDetailRow(detailsCard, "目标地址", ex.getHost() + (ex.getPort() > 0 ? ":" + ex.getPort() : ""));
-        addDetailRow(detailsCard, "证书主体 (Subject)", fallback(ex.getSubjectDn(), "（未知）"));
-        addDetailRow(detailsCard, "签发机构 (Issuer)", fallback(ex.getIssuerDn(), "（未知）"));
-        addDetailRow(detailsCard, "有效期", formatDate(ex.getNotBefore()) + "  至  " + formatDate(ex.getNotAfter()));
-
-        detailsCard.add(Box.createVerticalStrut(8));
-        JLabel fpLabel = new JLabel(ex.isFingerprintChanged() ? "当前收到的新 SHA-256 指纹：" : "证书 SHA-256 指纹：");
-        fpLabel.setFont(Theme.FONT_SMALL_BOLD);
-        fpLabel.setForeground(Theme.TEXT_SECONDARY);
-        fpLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        detailsCard.add(fpLabel);
-        detailsCard.add(Box.createVerticalStrut(4));
-        detailsCard.add(createMonoBox(ex.getSha256Fingerprint(),
-                ex.isFingerprintChanged() ? Theme.PILL_RED_FG : Theme.ACCENT_CYAN));
-
-        if (ex.isFingerprintChanged() && !ex.getExpectedFingerprint().isEmpty()) {
-            detailsCard.add(Box.createVerticalStrut(8));
-            JLabel oldLabel = new JLabel("此前已信任的 SHA-256 指纹：");
-            oldLabel.setFont(Theme.FONT_SMALL_BOLD);
-            oldLabel.setForeground(Theme.TEXT_SECONDARY);
-            oldLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            detailsCard.add(oldLabel);
-            detailsCard.add(Box.createVerticalStrut(4));
-            detailsCard.add(createMonoBox(ex.getExpectedFingerprint(), Theme.TEXT_SECONDARY));
-        }
-
-        root.add(detailsCard, BorderLayout.CENTER);
-
-        // Footer buttons
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        footer.setOpaque(false);
-
-        Theme.ModernButton cancelBtn = Theme.ModernButton.secondary("取消连接");
-        cancelBtn.addActionListener(e -> {
-            trusted = false;
-            dispose();
-        });
-
-        Theme.ModernButton trustBtn = Theme.ModernButton.primary(
-                ex.isFingerprintChanged() ? "确认更换并固定新指纹" : "信任并固定指纹");
-        if (ex.isFingerprintChanged()) {
-            trustBtn.setPalette(Theme.ACCENT_RED, new java.awt.Color(0xDC, 0x26, 0x26),
-                    java.awt.Color.WHITE, Theme.ACCENT_RED);
-        }
-        trustBtn.addActionListener(e -> {
-            trusted = true;
-            dispose();
-        });
-
-        footer.add(cancelBtn);
-        footer.add(trustBtn);
-        root.add(footer, BorderLayout.SOUTH);
-
-        setContentPane(root);
+        row.getChildren().addAll(k, v);
+        return row;
     }
 
-    private static void addDetailRow(JPanel parent, String key, String value) {
-        JPanel row = new JPanel(new BorderLayout(10, 0));
-        row.setOpaque(false);
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
-
-        JLabel k = new JLabel(key);
-        k.setFont(Theme.FONT_SMALL_BOLD);
-        k.setForeground(Theme.TEXT_MUTED);
-        k.setPreferredSize(new Dimension(130, 22));
-
-        JLabel v = new JLabel(value);
-        v.setFont(Theme.FONT_SMALL);
-        v.setForeground(Theme.TEXT_PRIMARY);
-
-        row.add(k, BorderLayout.WEST);
-        row.add(v, BorderLayout.CENTER);
-        parent.add(row);
-        parent.add(Box.createVerticalStrut(4));
-    }
-
-    private static JTextArea createMonoBox(String text, java.awt.Color fg) {
-        JTextArea area = new JTextArea(text != null ? text : "");
-        area.setFont(Theme.FONT_MONO);
-        area.setForeground(fg);
-        area.setBackground(Theme.BG_INPUT);
+    private static TextArea createMonoBox(String text, String hexColor) {
+        TextArea area = new TextArea(text != null ? text : "");
         area.setEditable(false);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(false);
-        area.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)
-        ));
-        area.setAlignmentX(Component.LEFT_ALIGNMENT);
-        area.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+        area.setWrapText(true);
+        area.setPrefRowCount(2);
+        area.setMaxHeight(62);
+        area.getStyleClass().add("mono-text");
+        area.setStyle("-fx-control-inner-background: #0E131B; -fx-text-fill: " + hexColor
+                + "; -fx-border-color: #293345; -fx-border-radius: 8px; -fx-background-radius: 8px;");
         return area;
     }
 
     private static String formatDate(Date date) {
         if (date == null) {
-            return "未知";
+            return I18n.t("common.unknown");
         }
         return new SimpleDateFormat("yyyy-MM-dd HH:mm").format(date);
     }

@@ -9,33 +9,31 @@ import com.ytdl.nas.dsm.SynologyDownloadStationClient;
 import com.ytdl.nas.dsm.SynologyDownloadTask;
 import com.ytdl.nas.security.NasTlsException;
 import com.ytdl.util.FormatUtils;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.application.Platform;
+import javafx.beans.property.SimpleStringProperty;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.SelectionMode;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.stage.FileChooser;
+import javafx.stage.Window;
+import javafx.util.Duration;
 
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JFileChooser;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTable;
-import javax.swing.ListSelectionModel;
-import javax.swing.SwingWorker;
-import javax.swing.Timer;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import javax.swing.filechooser.FileNameExtensionFilter;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.DefaultTableModel;
-import java.awt.BorderLayout;
-import java.awt.CardLayout;
-import java.awt.Color;
-import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.Insets;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -49,18 +47,13 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * Dedicated Synology NAS workspace panel with two tabs:
- * <ol>
- *   <li>File Browser &amp; Multi-threaded Pull (breadcrumb nav, filter, mkdir, upload, recursive pull)</li>
- *   <li>Download Station Remote Offline Tasks (URL/Magnet/.torrent push, smart YouTube/Bilibili routing,
- *       pause/resume/delete, visibility-aware polling that stops when hidden or idle to protect NAS HDD sleep)</li>
- * </ol>
+ * Dedicated bilingual JavaFX + AtlantaFX Synology NAS workspace panel.
  */
-public final class SynologyNasPanel extends JPanel {
+public final class SynologyNasPanel extends VBox {
 
     private static final String TAB_FILES = "FILES";
     private static final String TAB_DS = "DOWNLOAD_STATION";
-    private static final int DS_POLL_INTERVAL_MS = 2500;
+    private static final double DS_POLL_INTERVAL_SEC = 2.5;
 
     private final GuiConfig config;
     private final DownloadTaskManager taskManager;
@@ -70,37 +63,35 @@ public final class SynologyNasPanel extends JPanel {
     private final Consumer<String> onLog;
 
     private final Theme.PillBadge connectionBadge;
-    private final Theme.ModernButton tabFilesBtn;
-    private final Theme.ModernButton tabDsBtn;
-    private final CardLayout tabCardLayout = new CardLayout();
-    private final JPanel tabContentPanel = new JPanel(tabCardLayout);
+    private final Button tabFilesBtn;
+    private final Button tabDsBtn;
+    private final VBox filesTab;
+    private final VBox dsTab;
 
     private String activeTab = TAB_FILES;
     private boolean workspaceVisible = false;
 
-    // Tab 1: File browser state & controls
+    // Tab 1: File browser
     private String currentRemotePath = "/";
-    private final List<NasRemoteEntry> allCurrentEntries = new ArrayList<NasRemoteEntry>();
-    private final List<NasRemoteEntry> visibleEntries = new ArrayList<NasRemoteEntry>();
-    private final JPanel breadcrumbPanel;
-    private final Theme.PlaceholderTextField filterField;
-    private final DefaultTableModel fileTableModel;
-    private final JTable fileTable;
-    private final JLabel fileStatusLabel;
-    private final Theme.ModernButton upDirBtn;
-    private final Theme.ModernButton mkdirBtn;
-    private final Theme.ModernButton uploadFileBtn;
-    private final Theme.ModernButton pullBtn;
+    private final List<NasRemoteEntry> allCurrentEntries = new ArrayList<>();
+    private final ObservableList<NasRemoteEntry> visibleEntries = FXCollections.observableArrayList();
+    private final FlowPane breadcrumbPane;
+    private final TextField filterField;
+    private final TableView<NasRemoteEntry> fileTable;
+    private final Label fileStatusLabel;
+    private final Button upDirBtn;
+    private final Button mkdirBtn;
+    private final Button uploadFileBtn;
+    private final Button pullBtn;
 
-    // Tab 2: Download Station state & controls
-    private final List<SynologyDownloadTask> remoteTasks = new ArrayList<SynologyDownloadTask>();
-    private final Theme.PlaceholderTextField dsInputField;
-    private final Theme.PlaceholderTextField dsDestField;
-    private final Theme.ModernButton dsPushBtn;
-    private final DefaultTableModel dsTableModel;
-    private final JTable dsTable;
-    private final JLabel dsStatusLabel;
-    private final Timer dsPollTimer;
+    // Tab 2: Download Station
+    private final ObservableList<SynologyDownloadTask> remoteTasks = FXCollections.observableArrayList();
+    private final TextField dsInputField;
+    private final TextField dsDestField;
+    private final Button dsPushBtn;
+    private final TableView<SynologyDownloadTask> dsTable;
+    private final Label dsStatusLabel;
+    private final Timeline dsPollTimeline;
     private volatile boolean dsRefreshInFlight = false;
 
     public SynologyNasPanel(GuiConfig config,
@@ -109,6 +100,7 @@ public final class SynologyNasPanel extends JPanel {
                             Runnable onSwitchToDownloads,
                             BiConsumer<String, String> onLocalDownloadThenUpload,
                             Consumer<String> onLog) {
+        super(14);
         this.config = config;
         this.taskManager = taskManager;
         this.onOpenSettings = onOpenSettings;
@@ -116,320 +108,287 @@ public final class SynologyNasPanel extends JPanel {
         this.onLocalDownloadThenUpload = onLocalDownloadThenUpload;
         this.onLog = onLog;
 
-        setLayout(new BorderLayout(0, 14));
-        setBackground(Theme.BG_CANVAS);
-        setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
+        getStyleClass().add("app-canvas");
+        setPadding(new Insets(22, 28, 20, 28));
 
-        // ------------------------------------------------------------------
-        // Top Header + Tab Switcher
-        // ------------------------------------------------------------------
-        JPanel topStack = new JPanel();
-        topStack.setLayout(new BoxLayout(topStack, BoxLayout.Y_AXIS));
-        topStack.setOpaque(false);
+        HBox header = new HBox(12);
+        header.setAlignment(Pos.CENTER_LEFT);
 
-        JPanel header = new JPanel(new BorderLayout(12, 0));
-        header.setOpaque(false);
-        header.setAlignmentX(Component.LEFT_ALIGNMENT);
+        VBox titleStack = new VBox(4);
+        Label title = new Label(I18n.t("nas.heading"));
+        title.getStyleClass().add("page-hero");
+        Label subtitle = new Label(I18n.t("nas.subtitle"));
+        subtitle.getStyleClass().add("page-subtitle");
+        titleStack.getChildren().addAll(title, subtitle);
 
-        JPanel titleStack = new JPanel();
-        titleStack.setLayout(new BoxLayout(titleStack, BoxLayout.Y_AXIS));
-        titleStack.setOpaque(false);
+        Region headerSpacer = new Region();
+        HBox.setHgrow(headerSpacer, Priority.ALWAYS);
 
-        JLabel title = new JLabel("群晖 NAS 工作区");
-        title.setFont(Theme.FONT_HERO);
-        title.setForeground(Theme.TEXT_PRIMARY);
-
-        JLabel subtitle = new JLabel("浏览 NAS 共享文件并多线程断点拉取到本地，或推送磁力 / 直链至 Download Station 24×7 远程挂机");
-        subtitle.setFont(Theme.FONT_SMALL);
-        subtitle.setForeground(Theme.TEXT_MUTED);
-
-        titleStack.add(title);
-        titleStack.add(Box.createVerticalStrut(4));
-        titleStack.add(subtitle);
-
-        JPanel headerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        headerRight.setOpaque(false);
-
-        connectionBadge = new Theme.PillBadge("未配置 NAS", Theme.PILL_SLATE_BG, Theme.TEXT_SECONDARY);
-        Theme.ModernButton settingsBtn = Theme.ModernButton.secondary("NAS 连接设置");
-        settingsBtn.addActionListener(e -> {
+        connectionBadge = new Theme.PillBadge(I18n.t("nas.badge.unconfigured"), "pill-slate");
+        Button settingsBtn = Theme.secondaryButton(I18n.t("nas.btn.settings"));
+        settingsBtn.setOnAction(e -> {
             if (onOpenSettings != null) {
                 onOpenSettings.run();
             }
         });
-        headerRight.add(connectionBadge);
-        headerRight.add(settingsBtn);
+        header.getChildren().addAll(titleStack, headerSpacer, connectionBadge, settingsBtn);
 
-        header.add(titleStack, BorderLayout.WEST);
-        header.add(headerRight, BorderLayout.EAST);
+        HBox tabBar = new HBox(8);
+        tabBar.setAlignment(Pos.CENTER_LEFT);
 
-        // Segmented tab bar
-        JPanel tabBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        tabBar.setOpaque(false);
-        tabBar.setAlignmentX(Component.LEFT_ALIGNMENT);
+        tabFilesBtn = new Button(I18n.t("nas.tab.files"));
+        tabFilesBtn.getStyleClass().add("seg-tab");
+        tabFilesBtn.setOnAction(e -> switchTab(TAB_FILES));
 
-        tabFilesBtn = Theme.ModernButton.secondary("NAS 文件浏览与拉取");
-        tabFilesBtn.addActionListener(e -> switchTab(TAB_FILES));
+        tabDsBtn = new Button(I18n.t("nas.tab.ds"));
+        tabDsBtn.getStyleClass().add("seg-tab");
+        tabDsBtn.setOnAction(e -> switchTab(TAB_DS));
 
-        tabDsBtn = Theme.ModernButton.secondary("Download Station 远程挂机");
-        tabDsBtn.addActionListener(e -> switchTab(TAB_DS));
+        tabBar.getChildren().addAll(tabFilesBtn, tabDsBtn);
 
-        tabBar.add(tabFilesBtn);
-        tabBar.add(tabDsBtn);
+        // Tab 1: File Browser
+        filesTab = new VBox(10);
+        VBox.setVgrow(filesTab, Priority.ALWAYS);
 
-        topStack.add(header);
-        topStack.add(Box.createVerticalStrut(12));
-        topStack.add(tabBar);
-        add(topStack, BorderLayout.NORTH);
+        VBox browserToolbar = new VBox(8);
+        browserToolbar.getStyleClass().add("surface-card");
+        browserToolbar.setPadding(new Insets(10, 12, 10, 12));
 
-        // ------------------------------------------------------------------
-        // Tab 1: File Browser & Multi-threaded Pull
-        // ------------------------------------------------------------------
-        JPanel filesTab = new JPanel(new BorderLayout(0, 10));
-        filesTab.setOpaque(false);
+        breadcrumbPane = new FlowPane(5, 5);
+        breadcrumbPane.setAlignment(Pos.CENTER_LEFT);
 
-        Theme.RoundedCardPanel browserToolbar = new Theme.RoundedCardPanel(10);
-        browserToolbar.setLayout(new BorderLayout(10, 8));
-        browserToolbar.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        FlowPane browserControls = new FlowPane(8, 6);
+        browserControls.setAlignment(Pos.CENTER_LEFT);
 
-        breadcrumbPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        breadcrumbPanel.setOpaque(false);
+        filterField = Theme.createDarkTextField(I18n.t("nas.filter.placeholder"));
+        filterField.setPrefWidth(210);
+        filterField.textProperty().addListener((obs, oldV, newV) -> applyFileFilter());
 
-        JPanel browserControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        browserControls.setOpaque(false);
-
-        filterField = Theme.createDarkTextField("过滤当前目录...");
-        filterField.setPreferredSize(new Dimension(170, 30));
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                applyFileFilter();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                applyFileFilter();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                applyFileFilter();
-            }
-        });
-
-        upDirBtn = Theme.ModernButton.secondary("上级");
-        upDirBtn.addActionListener(e -> {
+        upDirBtn = Theme.secondaryButton(I18n.t("nas.btn.up"));
+        upDirBtn.getStyleClass().add("btn-sm");
+        upDirBtn.setOnAction(e -> {
             if (!"/".equals(currentRemotePath)) {
                 loadRemoteDirectory(SynologyPathUtil.parentPath(currentRemotePath));
             }
         });
 
-        Theme.ModernButton refreshDirBtn = Theme.ModernButton.secondary("刷新");
-        refreshDirBtn.addActionListener(e -> loadRemoteDirectory(currentRemotePath));
+        Button refreshDirBtn = Theme.secondaryButton(I18n.t("common.refresh"));
+        refreshDirBtn.getStyleClass().add("btn-sm");
+        refreshDirBtn.setOnAction(e -> loadRemoteDirectory(currentRemotePath));
 
-        mkdirBtn = Theme.ModernButton.secondary("新建文件夹");
-        mkdirBtn.addActionListener(e -> promptCreateRemoteFolder());
+        mkdirBtn = Theme.secondaryButton(I18n.t("nas.btn.mkdir"));
+        mkdirBtn.getStyleClass().add("btn-sm");
+        mkdirBtn.setOnAction(e -> promptCreateRemoteFolder());
 
-        uploadFileBtn = Theme.ModernButton.secondary("上传本地文件...");
-        uploadFileBtn.addActionListener(e -> promptUploadLocalFile());
+        uploadFileBtn = Theme.secondaryButton(I18n.t("nas.btn.upload"));
+        uploadFileBtn.getStyleClass().add("btn-sm");
+        uploadFileBtn.setGraphic(Icons.upload(12, Theme.TEXT_SECONDARY));
+        uploadFileBtn.setGraphicTextGap(5);
+        uploadFileBtn.setOnAction(e -> promptUploadLocalFile());
 
-        browserControls.add(filterField);
-        browserControls.add(upDirBtn);
-        browserControls.add(refreshDirBtn);
-        browserControls.add(mkdirBtn);
-        browserControls.add(uploadFileBtn);
+        browserControls.getChildren().addAll(filterField, upDirBtn, refreshDirBtn, mkdirBtn, uploadFileBtn);
+        browserToolbar.getChildren().addAll(breadcrumbPane, browserControls);
 
-        browserToolbar.add(breadcrumbPanel, BorderLayout.CENTER);
-        browserToolbar.add(browserControls, BorderLayout.EAST);
-        filesTab.add(browserToolbar, BorderLayout.NORTH);
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+        fileTable = new TableView<>(visibleEntries);
+        fileTable.getStyleClass().add("dark-table");
+        fileTable.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        fileTable.setPlaceholder(new Label(I18n.t("nas.table.files_empty")));
+        fileTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        VBox.setVgrow(fileTable, Priority.ALWAYS);
 
-        fileTableModel = new DefaultTableModel(new String[]{"名称", "类型", "大小", "修改时间"}, 0) {
-            @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
-            }
-        };
-        fileTable = createDarkTable(fileTableModel);
-        fileTable.getColumnModel().getColumn(0).setPreferredWidth(380);
-        fileTable.getColumnModel().getColumn(1).setPreferredWidth(90);
-        fileTable.getColumnModel().getColumn(2).setPreferredWidth(110);
-        fileTable.getColumnModel().getColumn(3).setPreferredWidth(150);
-        fileTable.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) {
-                    int row = fileTable.getSelectedRow();
-                    if (row >= 0 && row < visibleEntries.size()) {
-                        NasRemoteEntry entry = visibleEntries.get(row);
-                        if (entry.isDirectory()) {
-                            loadRemoteDirectory(entry.getPath());
-                        } else {
-                            pullSelectedEntries();
-                        }
+        TableColumn<NasRemoteEntry, String> nameCol = new TableColumn<>(I18n.t("nas.col.name"));
+        nameCol.setCellValueFactory(c -> new SimpleStringProperty(
+                (c.getValue().isDirectory() ? I18n.t("nas.dir_prefix") : "") + c.getValue().getName()));
+        nameCol.setPrefWidth(380);
+
+        TableColumn<NasRemoteEntry, String> typeCol = new TableColumn<>(I18n.t("nas.col.type"));
+        typeCol.setCellValueFactory(c -> {
+            NasRemoteEntry e = c.getValue();
+            return new SimpleStringProperty(e.isShareRoot() ? I18n.t("nas.type.share")
+                    : (e.isDirectory() ? I18n.t("nas.type.dir") : I18n.t("nas.type.file")));
+        });
+        typeCol.setPrefWidth(100);
+
+        TableColumn<NasRemoteEntry, String> sizeCol = new TableColumn<>(I18n.t("nas.col.size"));
+        sizeCol.setCellValueFactory(c -> new SimpleStringProperty(
+                c.getValue().isDirectory() ? "-" : FormatUtils.formatBytes(c.getValue().getSizeBytes())));
+        sizeCol.setPrefWidth(110);
+
+        TableColumn<NasRemoteEntry, String> modCol = new TableColumn<>(I18n.t("nas.col.modified"));
+        modCol.setCellValueFactory(c -> new SimpleStringProperty(
+                c.getValue().getModifiedEpochMs() > 0
+                        ? sdf.format(new Date(c.getValue().getModifiedEpochMs())) : "-"));
+        modCol.setPrefWidth(150);
+
+        fileTable.getColumns().addAll(nameCol, typeCol, sizeCol, modCol);
+        fileTable.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2) {
+                NasRemoteEntry entry = fileTable.getSelectionModel().getSelectedItem();
+                if (entry != null) {
+                    if (entry.isDirectory()) {
+                        loadRemoteDirectory(entry.getPath());
+                    } else {
+                        pullSelectedEntries();
                     }
                 }
             }
         });
 
-        JScrollPane fileScroll = new JScrollPane(fileTable);
-        Theme.styleDarkScrollPane(fileScroll, Theme.BG_CARD);
-        fileScroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_SUBTLE, 1, true));
-        filesTab.add(fileScroll, BorderLayout.CENTER);
+        HBox fileFooter = new HBox(10);
+        fileFooter.setAlignment(Pos.CENTER_LEFT);
 
-        JPanel fileFooter = new JPanel(new BorderLayout(10, 0));
-        fileFooter.setOpaque(false);
+        fileStatusLabel = new Label(I18n.t("nas.status.need_setup"));
+        fileStatusLabel.getStyleClass().add("subtle-label");
+        fileStatusLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(fileStatusLabel, Priority.ALWAYS);
 
-        fileStatusLabel = new JLabel("请先在「偏好设置」中启用并配置群晖 NAS 连接。");
-        fileStatusLabel.setFont(Theme.FONT_SMALL);
-        fileStatusLabel.setForeground(Theme.TEXT_MUTED);
+        pullBtn = Theme.primaryButton(I18n.t("nas.btn.pull"));
+        pullBtn.setGraphic(Icons.download(13, Color.WHITE));
+        pullBtn.setGraphicTextGap(6);
+        pullBtn.setOnAction(e -> pullSelectedEntries());
 
-        JPanel fileFooterBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        fileFooterBtns.setOpaque(false);
+        fileFooter.getChildren().addAll(fileStatusLabel, pullBtn);
+        filesTab.getChildren().addAll(browserToolbar, fileTable, fileFooter);
 
-        pullBtn = Theme.ModernButton.primary("下载到本地（多线程续传）");
-        pullBtn.setIcon(Icons.download(13, Color.WHITE));
-        pullBtn.setIconTextGap(6);
-        pullBtn.setMargin(new Insets(6, 14, 6, 14));
-        pullBtn.addActionListener(e -> pullSelectedEntries());
+        // Tab 2: Download Station
+        dsTab = new VBox(12);
+        VBox.setVgrow(dsTab, Priority.ALWAYS);
 
-        fileFooterBtns.add(pullBtn);
-        fileFooter.add(fileStatusLabel, BorderLayout.CENTER);
-        fileFooter.add(fileFooterBtns, BorderLayout.EAST);
-        filesTab.add(fileFooter, BorderLayout.SOUTH);
+        VBox pushCard = new VBox(10);
+        pushCard.getStyleClass().add("surface-card");
+        pushCard.setPadding(new Insets(12, 14, 12, 14));
 
-        // ------------------------------------------------------------------
-        // Tab 2: Download Station Remote Offline Tasks
-        // ------------------------------------------------------------------
-        JPanel dsTab = new JPanel(new BorderLayout(0, 12));
-        dsTab.setOpaque(false);
+        HBox pushRow1 = new HBox(8);
+        pushRow1.setAlignment(Pos.CENTER_LEFT);
 
-        Theme.RoundedCardPanel pushCard = new Theme.RoundedCardPanel(10);
-        pushCard.setLayout(new BoxLayout(pushCard, BoxLayout.Y_AXIS));
-        pushCard.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
+        dsInputField = Theme.createDarkTextField(I18n.t("nas.ds.input_placeholder"));
+        dsInputField.setOnAction(e -> submitToDownloadStation());
+        HBox.setHgrow(dsInputField, Priority.ALWAYS);
 
-        JPanel pushRow1 = new JPanel(new BorderLayout(8, 0));
-        pushRow1.setOpaque(false);
-        pushRow1.setAlignmentX(Component.LEFT_ALIGNMENT);
+        Button chooseTorrentBtn = Theme.secondaryButton(I18n.t("nas.ds.choose_torrent"));
+        chooseTorrentBtn.setOnAction(e -> chooseTorrentFile());
 
-        dsInputField = Theme.createDarkTextField("粘贴 Magnet 磁力链接、HTTP/HTTPS 直链、FTP/ED2K 或本地 .torrent 文件路径...");
-        dsInputField.addActionListener(e -> submitToDownloadStation());
+        dsPushBtn = Theme.primaryButton(I18n.t("nas.ds.submit"));
+        dsPushBtn.setOnAction(e -> submitToDownloadStation());
 
-        Theme.ModernButton chooseTorrentBtn = Theme.ModernButton.secondary("选择 .torrent");
-        chooseTorrentBtn.addActionListener(e -> chooseTorrentFile());
+        pushRow1.getChildren().addAll(dsInputField, chooseTorrentBtn, dsPushBtn);
 
-        dsPushBtn = Theme.ModernButton.primary("提交到群晖挂机");
-        dsPushBtn.setMargin(new Insets(6, 14, 6, 14));
-        dsPushBtn.addActionListener(e -> submitToDownloadStation());
+        HBox pushRow2 = new HBox(8);
+        pushRow2.setAlignment(Pos.CENTER_LEFT);
 
-        JPanel pushRow1Btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        pushRow1Btns.setOpaque(false);
-        pushRow1Btns.add(chooseTorrentBtn);
-        pushRow1Btns.add(dsPushBtn);
+        Label destLbl = new Label(I18n.t("nas.ds.dest_label"));
+        destLbl.getStyleClass().add("form-label");
 
-        pushRow1.add(dsInputField, BorderLayout.CENTER);
-        pushRow1.add(pushRow1Btns, BorderLayout.EAST);
-
-        JPanel pushRow2 = new JPanel(new BorderLayout(8, 0));
-        pushRow2.setOpaque(false);
-        pushRow2.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel destLbl = new JLabel("群晖保存目录:");
-        destLbl.setFont(Theme.FONT_SMALL_BOLD);
-        destLbl.setForeground(Theme.TEXT_SECONDARY);
-
-        dsDestField = Theme.createDarkTextField("例如 /downloads");
+        dsDestField = Theme.createDarkTextField(I18n.t("nas.ds.dest_placeholder"));
         dsDestField.setText(config.getNas().getDefaultRemoteDir());
+        HBox.setHgrow(dsDestField, Priority.ALWAYS);
 
-        Theme.ModernButton browseDsDestBtn = Theme.ModernButton.secondary("选择 NAS 目录...");
-        browseDsDestBtn.addActionListener(e -> chooseDsDestination());
+        Button browseDsDestBtn = Theme.secondaryButton(I18n.t("nas.ds.browse_dest"));
+        browseDsDestBtn.setOnAction(e -> chooseDsDestination());
 
-        pushRow2.add(destLbl, BorderLayout.WEST);
-        pushRow2.add(dsDestField, BorderLayout.CENTER);
-        pushRow2.add(browseDsDestBtn, BorderLayout.EAST);
+        pushRow2.getChildren().addAll(destLbl, dsDestField, browseDsDestBtn);
+        pushCard.getChildren().addAll(pushRow1, pushRow2);
 
-        pushCard.add(pushRow1);
-        pushCard.add(Box.createVerticalStrut(8));
-        pushCard.add(pushRow2);
-        dsTab.add(pushCard, BorderLayout.NORTH);
+        dsTable = new TableView<>(remoteTasks);
+        dsTable.getStyleClass().add("dark-table");
+        dsTable.setPlaceholder(new Label(I18n.t("nas.ds.table_empty")));
+        dsTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        VBox.setVgrow(dsTable, Priority.ALWAYS);
 
-        dsTableModel = new DefaultTableModel(
-                new String[]{"任务名称", "状态", "进度", "大小", "下载速度", "目标目录", "类型"}, 0) {
-            @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
-            }
-        };
-        dsTable = createDarkTable(dsTableModel);
-        dsTable.getColumnModel().getColumn(0).setPreferredWidth(280);
-        dsTable.getColumnModel().getColumn(1).setPreferredWidth(85);
-        dsTable.getColumnModel().getColumn(2).setPreferredWidth(70);
-        dsTable.getColumnModel().getColumn(3).setPreferredWidth(95);
-        dsTable.getColumnModel().getColumn(4).setPreferredWidth(95);
-        dsTable.getColumnModel().getColumn(5).setPreferredWidth(140);
-        dsTable.getColumnModel().getColumn(6).setPreferredWidth(55);
+        TableColumn<SynologyDownloadTask, String> dsTitleCol = new TableColumn<>(I18n.t("nas.ds.col.title"));
+        dsTitleCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getTitle()));
+        dsTitleCol.setPrefWidth(270);
 
-        JScrollPane dsScroll = new JScrollPane(dsTable);
-        Theme.styleDarkScrollPane(dsScroll, Theme.BG_CARD);
-        dsScroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_SUBTLE, 1, true));
-        dsTab.add(dsScroll, BorderLayout.CENTER);
+        TableColumn<SynologyDownloadTask, String> dsStatusCol = new TableColumn<>(I18n.t("nas.ds.col.status"));
+        dsStatusCol.setCellValueFactory(c -> new SimpleStringProperty(
+                I18n.isChinese() ? c.getValue().getLocalizedStatus() : c.getValue().getStatus()));
+        dsStatusCol.setPrefWidth(88);
 
-        JPanel dsFooter = new JPanel(new BorderLayout(8, 0));
-        dsFooter.setOpaque(false);
+        TableColumn<SynologyDownloadTask, String> dsProgCol = new TableColumn<>(I18n.t("nas.ds.col.progress"));
+        dsProgCol.setCellValueFactory(c -> new SimpleStringProperty(
+                String.format(Locale.US, "%.1f%%", c.getValue().getProgressFraction() * 100.0)));
+        dsProgCol.setPrefWidth(72);
 
-        dsStatusLabel = new JLabel("仅在查看此页且存在进行中任务时自动轮询（空闲时自动停止，保护群晖硬盘休眠）");
-        dsStatusLabel.setFont(Theme.FONT_SMALL);
-        dsStatusLabel.setForeground(Theme.TEXT_MUTED);
+        TableColumn<SynologyDownloadTask, String> dsSizeCol = new TableColumn<>(I18n.t("nas.ds.col.size"));
+        dsSizeCol.setCellValueFactory(c -> new SimpleStringProperty(
+                c.getValue().getSizeBytes() > 0 ? FormatUtils.formatBytes(c.getValue().getSizeBytes()) : "-"));
+        dsSizeCol.setPrefWidth(95);
 
-        JPanel dsActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        dsActions.setOpaque(false);
+        TableColumn<SynologyDownloadTask, String> dsSpeedCol = new TableColumn<>(I18n.t("nas.ds.col.speed"));
+        dsSpeedCol.setCellValueFactory(c -> new SimpleStringProperty(
+                c.getValue().getDownloadSpeedBps() > 0
+                        ? FormatUtils.formatBytes(c.getValue().getDownloadSpeedBps()) + "/s" : "-"));
+        dsSpeedCol.setPrefWidth(95);
 
-        Theme.ModernButton dsRefreshBtn = Theme.ModernButton.secondary("刷新");
-        dsRefreshBtn.addActionListener(e -> refreshDownloadStationTasks(true));
+        TableColumn<SynologyDownloadTask, String> dsDestCol = new TableColumn<>(I18n.t("nas.ds.col.dest"));
+        dsDestCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getDestination()));
+        dsDestCol.setPrefWidth(135);
 
-        Theme.ModernButton dsPauseBtn = Theme.ModernButton.secondary("暂停");
-        dsPauseBtn.addActionListener(e -> controlSelectedDsTask("pause"));
+        TableColumn<SynologyDownloadTask, String> dsTypeCol = new TableColumn<>(I18n.t("nas.ds.col.type"));
+        dsTypeCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getType().toUpperCase(Locale.ROOT)));
+        dsTypeCol.setPrefWidth(60);
 
-        Theme.ModernButton dsResumeBtn = Theme.ModernButton.secondary("继续");
-        dsResumeBtn.addActionListener(e -> controlSelectedDsTask("resume"));
+        dsTable.getColumns().addAll(dsTitleCol, dsStatusCol, dsProgCol, dsSizeCol, dsSpeedCol, dsDestCol, dsTypeCol);
 
-        Theme.ModernButton dsDeleteBtn = Theme.ModernButton.dangerGhost("删除");
-        dsDeleteBtn.addActionListener(e -> controlSelectedDsTask("delete"));
+        HBox dsFooter = new HBox(10);
+        dsFooter.setAlignment(Pos.CENTER_LEFT);
 
-        Theme.ModernButton dsOpenFolderBtn = Theme.ModernButton.secondary("浏览下载目录");
-        dsOpenFolderBtn.addActionListener(e -> jumpToSelectedDsTaskDestination());
+        dsStatusLabel = new Label(I18n.t("nas.ds.status.idle_tip"));
+        dsStatusLabel.getStyleClass().add("subtle-label");
+        dsStatusLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(dsStatusLabel, Priority.ALWAYS);
 
-        dsActions.add(dsRefreshBtn);
-        dsActions.add(dsPauseBtn);
-        dsActions.add(dsResumeBtn);
-        dsActions.add(dsOpenFolderBtn);
-        dsActions.add(dsDeleteBtn);
+        HBox dsActions = new HBox(6);
+        dsActions.setAlignment(Pos.CENTER_RIGHT);
 
-        dsFooter.add(dsStatusLabel, BorderLayout.CENTER);
-        dsFooter.add(dsActions, BorderLayout.EAST);
-        dsTab.add(dsFooter, BorderLayout.SOUTH);
+        Button dsRefreshBtn = Theme.secondaryButton(I18n.t("common.refresh"));
+        dsRefreshBtn.getStyleClass().add("btn-sm");
+        dsRefreshBtn.setOnAction(e -> refreshDownloadStationTasks(true));
 
-        tabContentPanel.setOpaque(false);
-        tabContentPanel.add(filesTab, TAB_FILES);
-        tabContentPanel.add(dsTab, TAB_DS);
-        add(tabContentPanel, BorderLayout.CENTER);
+        Button dsPauseBtn = Theme.secondaryButton(I18n.t("nas.ds.btn.pause"));
+        dsPauseBtn.getStyleClass().add("btn-sm");
+        dsPauseBtn.setOnAction(e -> controlSelectedDsTask("pause"));
 
-        dsPollTimer = new Timer(DS_POLL_INTERVAL_MS, e -> {
+        Button dsResumeBtn = Theme.secondaryButton(I18n.t("nas.ds.btn.resume"));
+        dsResumeBtn.getStyleClass().add("btn-sm");
+        dsResumeBtn.setOnAction(e -> controlSelectedDsTask("resume"));
+
+        Button dsOpenFolderBtn = Theme.secondaryButton(I18n.t("nas.ds.btn.browse"));
+        dsOpenFolderBtn.getStyleClass().add("btn-sm");
+        dsOpenFolderBtn.setOnAction(e -> jumpToSelectedDsTaskDestination());
+
+        Button dsDeleteBtn = Theme.dangerGhostButton(I18n.t("nas.ds.btn.delete"));
+        dsDeleteBtn.getStyleClass().add("btn-sm");
+        dsDeleteBtn.setOnAction(e -> controlSelectedDsTask("delete"));
+
+        dsActions.getChildren().addAll(dsRefreshBtn, dsPauseBtn, dsResumeBtn, dsOpenFolderBtn, dsDeleteBtn);
+        dsFooter.getChildren().addAll(dsStatusLabel, dsActions);
+        dsTab.getChildren().addAll(pushCard, dsTable, dsFooter);
+
+        StackPane tabContentHost = new StackPane(filesTab, dsTab);
+        VBox.setVgrow(tabContentHost, Priority.ALWAYS);
+
+        getChildren().addAll(header, tabBar, tabContentHost);
+
+        dsPollTimeline = new Timeline(new KeyFrame(Duration.seconds(DS_POLL_INTERVAL_SEC), e -> {
             if (workspaceVisible && TAB_DS.equals(activeTab) && config.getNas().isConfigured()) {
                 refreshDownloadStationTasks(false);
             } else {
                 stopDsPolling();
             }
-        });
-        dsPollTimer.setRepeats(true);
+        }));
+        dsPollTimeline.setCycleCount(Timeline.INDEFINITE);
 
         refreshHeaderFromConfig();
         rebuildBreadcrumbs();
-        updateTabButtonStyles();
+        switchTab(TAB_FILES);
     }
 
-    /**
-     * Called by MainWindow whenever the user enters or leaves the Synology NAS workspace.
-     */
+    private Window ownerWindow() {
+        return getScene() != null ? getScene().getWindow() : null;
+    }
+
     public void onWorkspaceVisibilityChanged(boolean visible) {
         this.workspaceVisible = visible;
         refreshHeaderFromConfig();
@@ -444,8 +403,8 @@ public final class SynologyNasPanel extends JPanel {
                 refreshDownloadStationTasks(true);
             }
         } else {
-            fileStatusLabel.setText("请先点击右上角「NAS 连接设置」启用并配置群晖 NAS。");
-            fileStatusLabel.setForeground(Theme.ACCENT_AMBER);
+            fileStatusLabel.setText(I18n.t("nas.status.click_setup"));
+            fileStatusLabel.setTextFill(Theme.ACCENT_AMBER);
         }
     }
 
@@ -454,13 +413,14 @@ public final class SynologyNasPanel extends JPanel {
         if (nas != null && nas.isConfigured()) {
             String proto = nas.getProtocol() == NasConfig.NasProtocol.WEBDAV
                     ? "WebDAV"
-                    : (nas.getProtocol() == NasConfig.NasProtocol.SMB_STAGING ? "SMB 暂存" : "DSM API");
-            connectionBadge.updateBadge(proto + " · " + nas.getHost(), Theme.PILL_GREEN_BG, Theme.PILL_GREEN_FG);
+                    : (nas.getProtocol() == NasConfig.NasProtocol.SMB_STAGING
+                    ? I18n.t("nas.badge.smb") : "DSM API");
+            connectionBadge.update(proto + " · " + nas.getHost(), "pill-green");
             if (dsDestField.getText().trim().isEmpty()) {
                 dsDestField.setText(nas.getDefaultRemoteDir());
             }
         } else {
-            connectionBadge.updateBadge("未配置 NAS", Theme.PILL_SLATE_BG, Theme.TEXT_SECONDARY);
+            connectionBadge.update(I18n.t("nas.badge.unconfigured"), "pill-slate");
         }
     }
 
@@ -474,9 +434,17 @@ public final class SynologyNasPanel extends JPanel {
 
     private void switchTab(String tabName) {
         this.activeTab = tabName;
-        tabCardLayout.show(tabContentPanel, tabName);
-        updateTabButtonStyles();
-        if (TAB_DS.equals(tabName)) {
+        boolean isFiles = TAB_FILES.equals(tabName);
+        filesTab.setVisible(isFiles);
+        filesTab.setManaged(isFiles);
+        dsTab.setVisible(!isFiles);
+        dsTab.setManaged(!isFiles);
+
+        tabFilesBtn.getStyleClass().remove("seg-tab-active");
+        tabDsBtn.getStyleClass().remove("seg-tab-active");
+        (isFiles ? tabFilesBtn : tabDsBtn).getStyleClass().add("seg-tab-active");
+
+        if (!isFiles) {
             if (workspaceVisible && config.getNas().isConfigured()) {
                 refreshDownloadStationTasks(true);
             }
@@ -488,66 +456,50 @@ public final class SynologyNasPanel extends JPanel {
         }
     }
 
-    private void updateTabButtonStyles() {
-        if (TAB_FILES.equals(activeTab)) {
-            tabFilesBtn.setPalette(Theme.PILL_BLUE_BG, Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG, Theme.ACCENT_BLUE);
-            tabDsBtn.setPalette(Theme.BG_ELEVATED, Theme.BG_CARD_HOVER, Theme.TEXT_SECONDARY, Theme.BORDER_DEFAULT);
-        } else {
-            tabDsBtn.setPalette(Theme.PILL_BLUE_BG, Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG, Theme.ACCENT_BLUE);
-            tabFilesBtn.setPalette(Theme.BG_ELEVATED, Theme.BG_CARD_HOVER, Theme.TEXT_SECONDARY, Theme.BORDER_DEFAULT);
-        }
-    }
-
-    // ======================================================================
-    // Tab 1: File Browser & Pull Actions
-    // ======================================================================
-
     private void loadRemoteDirectory(final String targetPath) {
         if (!ensureRemoteProtocolReady()) {
             return;
         }
         final String normalized = SynologyPathUtil.toFileStationPath(targetPath);
-        fileStatusLabel.setText("正在读取群晖目录 " + normalized + " ...");
-        fileStatusLabel.setForeground(Theme.TEXT_SECONDARY);
+        fileStatusLabel.setText(I18n.t("nas.status.loading", normalized));
+        fileStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
 
-        new SwingWorker<List<NasRemoteEntry>, Void>() {
-            @Override
-            protected List<NasRemoteEntry> doInBackground() throws Exception {
-                return taskManager.getNasFileService().listDirectory(config.getNas(), null, normalized);
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    List<NasRemoteEntry> entries = get();
+        Thread t = new Thread(() -> {
+            try {
+                List<NasRemoteEntry> entries = taskManager.getNasFileService()
+                        .listDirectory(config.getNas(), null, normalized);
+                Platform.runLater(() -> {
                     currentRemotePath = normalized;
                     allCurrentEntries.clear();
                     allCurrentEntries.addAll(entries);
                     rebuildBreadcrumbs();
                     applyFileFilter();
-                    upDirBtn.setEnabled(!"/".equals(currentRemotePath));
-                    mkdirBtn.setEnabled(!"/".equals(currentRemotePath));
-                    uploadFileBtn.setEnabled(!"/".equals(currentRemotePath));
-                    fileStatusLabel.setText("目录 " + currentRemotePath + " 共 " + entries.size() + " 项（双击文件夹进入，或选中文件/目录拉取到本地）");
-                    fileStatusLabel.setForeground(Theme.TEXT_MUTED);
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    if (handleInteractiveAuthOrTls(cause, () -> loadRemoteDirectory(normalized))) {
+                    boolean isRoot = "/".equals(currentRemotePath);
+                    upDirBtn.setDisable(isRoot);
+                    mkdirBtn.setDisable(isRoot);
+                    uploadFileBtn.setDisable(isRoot);
+                    fileStatusLabel.setText(I18n.t("nas.status.loaded", currentRemotePath, entries.size()));
+                    fileStatusLabel.setTextFill(Theme.TEXT_MUTED);
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    if (handleInteractiveAuthOrTls(ex, () -> loadRemoteDirectory(normalized))) {
                         return;
                     }
-                    fileStatusLabel.setText("读取目录失败: " + friendlyError(cause));
-                    fileStatusLabel.setForeground(Theme.ACCENT_RED);
-                }
+                    fileStatusLabel.setText(I18n.t("nas.status.load_fail", friendlyError(ex)));
+                    fileStatusLabel.setTextFill(Theme.ACCENT_RED);
+                });
             }
-        }.execute();
+        }, "ytdl-nas-ls");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void rebuildBreadcrumbs() {
-        breadcrumbPanel.removeAll();
-        Theme.ModernButton rootBtn = Theme.ModernButton.subtlePill("NAS 根目录");
-        rootBtn.setMargin(new Insets(3, 8, 3, 8));
-        rootBtn.addActionListener(e -> loadRemoteDirectory("/"));
-        breadcrumbPanel.add(rootBtn);
+        breadcrumbPane.getChildren().clear();
+        Button rootBtn = Theme.chipButton(I18n.t("nas.root_crumb"));
+        rootBtn.setOnAction(e -> loadRemoteDirectory("/"));
+        breadcrumbPane.getChildren().add(rootBtn);
 
         if (!"/".equals(currentRemotePath)) {
             String[] parts = currentRemotePath.substring(1).split("/");
@@ -559,126 +511,96 @@ public final class SynologyNasPanel extends JPanel {
                 acc.append('/').append(part);
                 final String segPath = acc.toString();
 
-                JLabel sep = new JLabel("/");
-                sep.setFont(Theme.FONT_SMALL);
-                sep.setForeground(Theme.TEXT_MUTED);
-                breadcrumbPanel.add(sep);
+                Label sep = new Label("/");
+                sep.getStyleClass().add("subtle-label");
+                breadcrumbPane.getChildren().add(sep);
 
-                Theme.ModernButton segBtn = Theme.ModernButton.subtlePill(part);
-                segBtn.setMargin(new Insets(3, 8, 3, 8));
-                segBtn.addActionListener(e -> loadRemoteDirectory(segPath));
-                breadcrumbPanel.add(segBtn);
+                Button segBtn = Theme.chipButton(part);
+                segBtn.setOnAction(e -> loadRemoteDirectory(segPath));
+                breadcrumbPane.getChildren().add(segBtn);
             }
         }
-        breadcrumbPanel.revalidate();
-        breadcrumbPanel.repaint();
     }
 
     private void applyFileFilter() {
         String q = filterField.getText().trim().toLowerCase(Locale.ROOT);
-        visibleEntries.clear();
-        fileTableModel.setRowCount(0);
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm");
-
+        List<NasRemoteEntry> filtered = new ArrayList<>();
         for (NasRemoteEntry e : allCurrentEntries) {
             if (!q.isEmpty() && !e.getName().toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
             }
-            visibleEntries.add(e);
-            String typeLabel = e.isShareRoot() ? "共享目录" : (e.isDirectory() ? "文件夹" : "文件");
-            String sizeLabel = e.isDirectory() ? "-" : FormatUtils.formatBytes(e.getSizeBytes());
-            String modLabel = e.getModifiedEpochMs() > 0
-                    ? sdf.format(new Date(e.getModifiedEpochMs()))
-                    : "-";
-            fileTableModel.addRow(new Object[]{
-                    (e.isDirectory() ? "[目录] " : "") + e.getName(),
-                    typeLabel,
-                    sizeLabel,
-                    modLabel
-            });
+            filtered.add(e);
         }
+        visibleEntries.setAll(filtered);
     }
 
     private void promptCreateRemoteFolder() {
         if ("/".equals(currentRemotePath)) {
             return;
         }
-        String name = JOptionPane.showInputDialog(this, "在 " + currentRemotePath + " 下新建文件夹：",
-                "新建群晖文件夹", JOptionPane.PLAIN_MESSAGE);
+        String name = Theme.showInputDialog(ownerWindow(), I18n.t("nas.mkdir.title"),
+                I18n.t("nas.mkdir.prompt", currentRemotePath), "");
         if (name == null || name.trim().isEmpty()) {
             return;
         }
         final String folderName = name.trim();
-        fileStatusLabel.setText("正在创建文件夹 " + folderName + " ...");
-        new SwingWorker<Void, Void>() {
-            @Override
-            protected Void doInBackground() throws Exception {
+        fileStatusLabel.setText(I18n.t("nas.mkdir.running", folderName));
+        Thread t = new Thread(() -> {
+            try {
                 taskManager.getNasFileService().createFolder(config.getNas(), null, currentRemotePath, folderName, true);
-                return null;
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    get();
-                    log("已在群晖创建文件夹: " + SynologyPathUtil.joinPath(currentRemotePath, folderName));
+                Platform.runLater(() -> {
+                    log(I18n.t("nas.mkdir.log", SynologyPathUtil.joinPath(currentRemotePath, folderName)));
                     loadRemoteDirectory(currentRemotePath);
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    if (handleInteractiveAuthOrTls(cause, () -> promptCreateRemoteFolder())) {
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    if (handleInteractiveAuthOrTls(ex, this::promptCreateRemoteFolder)) {
                         return;
                     }
-                    JOptionPane.showMessageDialog(SynologyNasPanel.this,
-                            "创建失败: " + friendlyError(cause), "错误", JOptionPane.ERROR_MESSAGE);
-                }
+                    Theme.showError(ownerWindow(), I18n.t("common.error"),
+                            I18n.t("nas.mkdir.fail", friendlyError(ex)));
+                });
             }
-        }.execute();
+        }, "ytdl-nas-mkdir");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void promptUploadLocalFile() {
         if ("/".equals(currentRemotePath)) {
-            JOptionPane.showMessageDialog(this, "请先进入一个共享文件夹后再上传文件。",
-                    "提示", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("nas.upload.need_share"));
             return;
         }
-        JFileChooser fc = new JFileChooser(new File(config.getOutputDir()));
-        fc.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
-        fc.setDialogTitle("选择要上传到 " + currentRemotePath + " 的本地文件或文件夹");
-        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION || fc.getSelectedFile() == null) {
+        FileChooser fc = new FileChooser();
+        fc.setTitle(I18n.t("nas.upload.choose_title", currentRemotePath));
+        File initDir = new File(config.getOutputDir());
+        if (initDir.isDirectory()) {
+            fc.setInitialDirectory(initDir);
+        }
+        File selected = fc.showOpenDialog(ownerWindow());
+        if (selected == null) {
             return;
         }
-        File selected = fc.getSelectedFile();
         taskManager.enqueueNasUpload(selected, currentRemotePath, false);
-        log("已加入 NAS 上传队列: " + selected.getName() + " -> " + currentRemotePath);
+        log(I18n.t("log.nas_upload_queued", selected.getName(), currentRemotePath));
         if (onSwitchToDownloads != null) {
             onSwitchToDownloads.run();
         }
     }
 
     private void pullSelectedEntries() {
-        int[] rows = fileTable.getSelectedRows();
-        if (rows == null || rows.length == 0) {
-            JOptionPane.showMessageDialog(this, "请先在列表中选择至少一个文件或文件夹。",
-                    "提示", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        final List<NasRemoteEntry> chosen = new ArrayList<NasRemoteEntry>();
-        for (int r : rows) {
-            if (r >= 0 && r < visibleEntries.size()) {
-                chosen.add(visibleEntries.get(r));
-            }
-        }
+        List<NasRemoteEntry> chosen = new ArrayList<>(fileTable.getSelectionModel().getSelectedItems());
         if (chosen.isEmpty()) {
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("nas.pull.select_one"));
             return;
         }
 
         final String localBaseDir = config.getOutputDir();
-        pullBtn.setEnabled(false);
-        fileStatusLabel.setText("正在准备从群晖拉取选中的 " + chosen.size() + " 项...");
+        pullBtn.setDisable(true);
+        fileStatusLabel.setText(I18n.t("nas.pull.preparing", chosen.size()));
 
-        new SwingWorker<Integer, Void>() {
-            @Override
-            protected Integer doInBackground() throws Exception {
+        Thread t = new Thread(() -> {
+            try {
                 int enqueued = 0;
                 for (NasRemoteEntry entry : chosen) {
                     if (entry.isDirectory()) {
@@ -694,7 +616,9 @@ public final class SynologyNasPanel extends JPanel {
                             while (sub.startsWith("/")) {
                                 sub = sub.substring(1);
                             }
-                            File outDir = sub.isEmpty() ? folderOutBase : new File(folderOutBase, sub.replace('/', File.separatorChar));
+                            File outDir = sub.isEmpty()
+                                    ? folderOutBase
+                                    : new File(folderOutBase, sub.replace('/', File.separatorChar));
                             taskManager.enqueueNasPull(f.getPath(), outDir.getAbsolutePath());
                             enqueued++;
                         }
@@ -703,43 +627,43 @@ public final class SynologyNasPanel extends JPanel {
                         enqueued++;
                     }
                 }
-                return enqueued;
-            }
-
-            @Override
-            protected void done() {
-                pullBtn.setEnabled(true);
-                try {
-                    int count = get();
-                    if (count == 0) {
-                        fileStatusLabel.setText("所选目录中没有可下载的文件。");
+                final int totalCount = enqueued;
+                Platform.runLater(() -> {
+                    pullBtn.setDisable(false);
+                    if (totalCount == 0) {
+                        fileStatusLabel.setText(I18n.t("nas.pull.no_files"));
                         return;
                     }
-                    fileStatusLabel.setText("已将 " + count + " 个 NAS 文件加入多线程下载队列！");
-                    fileStatusLabel.setForeground(Theme.PILL_GREEN_FG);
-                    log("已将 " + count + " 个群晖文件加入本地多线程拉取队列");
+                    fileStatusLabel.setText(I18n.t("nas.pull.enqueued", totalCount));
+                    fileStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+                    log(I18n.t("nas.pull.log", totalCount));
                     if (onSwitchToDownloads != null) {
                         onSwitchToDownloads.run();
                     }
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    fileStatusLabel.setText("创建拉取任务失败: " + friendlyError(cause));
-                    fileStatusLabel.setForeground(Theme.ACCENT_RED);
-                }
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    pullBtn.setDisable(false);
+                    fileStatusLabel.setText(I18n.t("nas.pull.fail", friendlyError(ex)));
+                    fileStatusLabel.setTextFill(Theme.ACCENT_RED);
+                });
             }
-        }.execute();
+        }, "ytdl-nas-pull");
+        t.setDaemon(true);
+        t.start();
     }
 
-    // ======================================================================
-    // Tab 2: Download Station Remote Offline Actions
-    // ======================================================================
-
     private void chooseTorrentFile() {
-        JFileChooser fc = new JFileChooser(new File(config.getOutputDir()));
-        fc.setFileFilter(new FileNameExtensionFilter("BitTorrent 种子文件 (*.torrent)", "torrent"));
-        fc.setDialogTitle("选择本地 .torrent 种子文件");
-        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
-            dsInputField.setText(fc.getSelectedFile().getAbsolutePath());
+        FileChooser fc = new FileChooser();
+        fc.setTitle(I18n.t("nas.ds.choose_torrent_title"));
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("dialog.torrent_filter"), "*.torrent"));
+        File initDir = new File(config.getOutputDir());
+        if (initDir.isDirectory()) {
+            fc.setInitialDirectory(initDir);
+        }
+        File f = fc.showOpenDialog(ownerWindow());
+        if (f != null) {
+            dsInputField.setText(f.getAbsolutePath());
         }
     }
 
@@ -748,7 +672,7 @@ public final class SynologyNasPanel extends JPanel {
             return;
         }
         String chosen = NasRemoteFolderDialog.chooseFolder(
-                this,
+                ownerWindow(),
                 taskManager.getNasFileService(),
                 config.getNas(),
                 null,
@@ -764,25 +688,18 @@ public final class SynologyNasPanel extends JPanel {
         }
         final String rawInput = dsInputField.getText().trim();
         if (rawInput.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入磁力链接、直链或选择本地 .torrent 文件。",
-                    "提示", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(ownerWindow(), I18n.t("common.tip"), I18n.t("nas.ds.empty_input"));
             return;
         }
         final String destDir = dsDestField.getText().trim().isEmpty()
                 ? config.getNas().getDefaultRemoteDir() : dsDestField.getText().trim();
 
-        // Smart routing for YouTube / Bilibili URLs
         if (SynologyDownloadStationClient.shouldPreferLocalDownloadThenUpload(rawInput)) {
-            int choice = JOptionPane.showOptionDialog(
-                    this,
-                    "群晖 Download Station 无法直接解析并混流 YouTube / Bilibili 视频。\n\n"
-                            + "推荐改用“本机高速下载 + 完成后自动上传到群晖 NAS (" + destDir + ")”！",
-                    "智能下载路由建议",
-                    JOptionPane.YES_NO_OPTION,
-                    JOptionPane.INFORMATION_MESSAGE,
-                    null,
-                    new String[]{"本机下载并自动传 NAS", "取消"},
-                    "本机下载并自动传 NAS");
+            int choice = Theme.showOptionDialog(
+                    ownerWindow(),
+                    I18n.t("nas.ds.smart.title"),
+                    I18n.t("nas.ds.smart.msg", destDir),
+                    I18n.t("nas.ds.smart.accept"), I18n.t("common.cancel"));
             if (choice == 0 && onLocalDownloadThenUpload != null) {
                 dsInputField.setText("");
                 onLocalDownloadThenUpload.accept(rawInput, destDir);
@@ -790,13 +707,12 @@ public final class SynologyNasPanel extends JPanel {
             return;
         }
 
-        dsPushBtn.setEnabled(false);
-        dsStatusLabel.setText("正在推送任务到群晖 Download Station...");
-        dsStatusLabel.setForeground(Theme.TEXT_SECONDARY);
+        dsPushBtn.setDisable(true);
+        dsStatusLabel.setText(I18n.t("nas.ds.pushing"));
+        dsStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
 
-        new SwingWorker<Void, Void>() {
-            @Override
-            protected Void doInBackground() throws Exception {
+        Thread t = new Thread(() -> {
+            try {
                 String lower = rawInput.toLowerCase(Locale.ROOT);
                 boolean isUri = lower.startsWith("http://") || lower.startsWith("https://")
                         || lower.startsWith("magnet:") || lower.startsWith("ftp://")
@@ -818,37 +734,35 @@ public final class SynologyNasPanel extends JPanel {
                     taskManager.getNasFileService().pushUrlToDownloadStation(
                             config.getNas(), null, rawInput, destDir);
                 }
-                return null;
-            }
-
-            @Override
-            protected void done() {
-                dsPushBtn.setEnabled(true);
-                try {
-                    get();
+                Platform.runLater(() -> {
+                    dsPushBtn.setDisable(false);
                     dsInputField.setText("");
-                    dsStatusLabel.setText("✓ 已成功提交到群晖 Download Station -> " + destDir);
-                    dsStatusLabel.setForeground(Theme.PILL_GREEN_FG);
-                    log("已推送任务至群晖 Download Station: " + destDir);
+                    dsStatusLabel.setText(I18n.t("nas.ds.push_ok", destDir));
+                    dsStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+                    log(I18n.t("nas.ds.push_log", destDir));
                     refreshDownloadStationTasks(true);
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    if (handleInteractiveAuthOrTls(cause, () -> submitToDownloadStation())) {
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    dsPushBtn.setDisable(false);
+                    if (handleInteractiveAuthOrTls(ex, this::submitToDownloadStation)) {
                         return;
                     }
-                    dsStatusLabel.setText("推送失败: " + friendlyError(cause));
-                    dsStatusLabel.setForeground(Theme.ACCENT_RED);
-                }
+                    dsStatusLabel.setText(I18n.t("nas.ds.push_fail", friendlyError(ex)));
+                    dsStatusLabel.setTextFill(Theme.ACCENT_RED);
+                });
             }
-        }.execute();
+        }, "ytdl-nas-ds-push");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void refreshDownloadStationTasks(final boolean userInitiated) {
         if (!config.getNas().isConfigured() || config.getNas().getProtocol() != NasConfig.NasProtocol.DSM_API) {
             stopDsPolling();
             if (userInitiated) {
-                dsStatusLabel.setText("Download Station 远程挂机仅支持 DSM Web API 协议（请在设置中切换协议）。");
-                dsStatusLabel.setForeground(Theme.ACCENT_AMBER);
+                dsStatusLabel.setText(I18n.t("nas.ds.need_dsm_settings"));
+                dsStatusLabel.setTextFill(Theme.ACCENT_AMBER);
             }
             return;
         }
@@ -857,92 +771,72 @@ public final class SynologyNasPanel extends JPanel {
         }
         dsRefreshInFlight = true;
 
-        new SwingWorker<List<SynologyDownloadTask>, Void>() {
-            @Override
-            protected List<SynologyDownloadTask> doInBackground() throws Exception {
-                return taskManager.getNasFileService().listRemoteTasks(config.getNas(), null);
-            }
+        Thread t = new Thread(() -> {
+            try {
+                List<SynologyDownloadTask> tasks = taskManager.getNasFileService()
+                        .listRemoteTasks(config.getNas(), null);
+                Platform.runLater(() -> {
+                    dsRefreshInFlight = false;
+                    SynologyDownloadTask prevSel = dsTable.getSelectionModel().getSelectedItem();
+                    String prevSelectedId = prevSel != null ? prevSel.getId() : null;
 
-            @Override
-            protected void done() {
-                dsRefreshInFlight = false;
-                try {
-                    List<SynologyDownloadTask> tasks = get();
-                    String prevSelectedId = getSelectedDsTaskId();
-
-                    remoteTasks.clear();
-                    remoteTasks.addAll(tasks);
-                    dsTableModel.setRowCount(0);
+                    remoteTasks.setAll(tasks);
                     int activeCount = 0;
-                    int restoreRow = -1;
-
+                    int restoreIdx = -1;
                     for (int i = 0; i < tasks.size(); i++) {
-                        SynologyDownloadTask t = tasks.get(i);
-                        if (isPollingActiveStatus(t)) {
+                        SynologyDownloadTask item = tasks.get(i);
+                        if (isPollingActiveStatus(item)) {
                             activeCount++;
                         }
-                        if (prevSelectedId != null && prevSelectedId.equals(t.getId())) {
-                            restoreRow = i;
+                        if (prevSelectedId != null && prevSelectedId.equals(item.getId())) {
+                            restoreIdx = i;
                         }
-                        String prog = String.format(Locale.US, "%.1f%%", t.getProgressFraction() * 100.0);
-                        String size = t.getSizeBytes() > 0 ? FormatUtils.formatBytes(t.getSizeBytes()) : "-";
-                        String speed = t.getDownloadSpeedBps() > 0
-                                ? FormatUtils.formatBytes(t.getDownloadSpeedBps()) + "/s" : "-";
-                        dsTableModel.addRow(new Object[]{
-                                t.getTitle(),
-                                t.getLocalizedStatus(),
-                                prog,
-                                size,
-                                speed,
-                                t.getDestination(),
-                                t.getType().toUpperCase(Locale.ROOT)
-                        });
                     }
-                    if (restoreRow >= 0 && restoreRow < dsTable.getRowCount()) {
-                        dsTable.setRowSelectionInterval(restoreRow, restoreRow);
+                    if (restoreIdx >= 0) {
+                        dsTable.getSelectionModel().select(restoreIdx);
                     }
-
                     if (activeCount > 0 && workspaceVisible && TAB_DS.equals(activeTab)) {
                         startDsPolling();
-                        dsStatusLabel.setText("共 " + tasks.size() + " 个远程任务（" + activeCount + " 个活跃 · 正在每 2.5 秒自动刷新）");
-                        dsStatusLabel.setForeground(Theme.TEXT_SECONDARY);
+                        dsStatusLabel.setText(I18n.t("nas.ds.list_active", tasks.size(), activeCount));
+                        dsStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
                     } else {
                         stopDsPolling();
-                        dsStatusLabel.setText("共 " + tasks.size() + " 个远程任务（无进行中任务，已自动停止轮询以保护硬盘休眠）");
-                        dsStatusLabel.setForeground(Theme.TEXT_MUTED);
+                        dsStatusLabel.setText(I18n.t("nas.ds.list_idle", tasks.size()));
+                        dsStatusLabel.setTextFill(Theme.TEXT_MUTED);
                     }
-                } catch (Exception ex) {
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    dsRefreshInFlight = false;
                     stopDsPolling();
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    if (userInitiated && handleInteractiveAuthOrTls(cause, () -> refreshDownloadStationTasks(true))) {
+                    if (userInitiated && handleInteractiveAuthOrTls(ex, () -> refreshDownloadStationTasks(true))) {
                         return;
                     }
-                    dsStatusLabel.setText("获取远程任务失败: " + friendlyError(cause));
-                    dsStatusLabel.setForeground(Theme.ACCENT_RED);
-                }
+                    dsStatusLabel.setText(I18n.t("nas.ds.list_fail", friendlyError(ex)));
+                    dsStatusLabel.setTextFill(Theme.ACCENT_RED);
+                });
             }
-        }.execute();
+        }, "ytdl-nas-ds-list");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void controlSelectedDsTask(final String action) {
-        int row = dsTable.getSelectedRow();
-        if (row < 0 || row >= remoteTasks.size()) {
-            JOptionPane.showMessageDialog(this, "请先选择一个远程挂机任务。", "提示", JOptionPane.INFORMATION_MESSAGE);
+        SynologyDownloadTask task = dsTable.getSelectionModel().getSelectedItem();
+        if (task == null) {
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("nas.ds.select_task"));
             return;
         }
-        final SynologyDownloadTask task = remoteTasks.get(row);
         if ("delete".equals(action)) {
-            int ok = JOptionPane.showConfirmDialog(this,
-                    "确定从群晖 Download Station 删除任务「" + task.getTitle() + "」吗？（不会删除已下载完成的磁盘文件）",
-                    "删除远程任务", JOptionPane.YES_NO_OPTION);
-            if (ok != JOptionPane.YES_OPTION) {
+            boolean ok = Theme.showConfirm(ownerWindow(), I18n.t("nas.ds.delete.title"),
+                    I18n.t("nas.ds.delete.msg", task.getTitle()));
+            if (!ok) {
                 return;
             }
         }
-        dsStatusLabel.setText("正在执行操作: " + action + " ...");
-        new SwingWorker<Void, Void>() {
-            @Override
-            protected Void doInBackground() throws Exception {
+        dsStatusLabel.setText(I18n.t("nas.ds.action_running", action));
+        Thread t = new Thread(() -> {
+            try {
                 if ("pause".equals(action)) {
                     taskManager.getNasFileService().pauseRemoteTask(config.getNas(), null, task.getId());
                 } else if ("resume".equals(action)) {
@@ -950,40 +844,27 @@ public final class SynologyNasPanel extends JPanel {
                 } else if ("delete".equals(action)) {
                     taskManager.getNasFileService().deleteRemoteTask(config.getNas(), null, task.getId(), false);
                 }
-                return null;
+                Platform.runLater(() -> refreshDownloadStationTasks(true));
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    dsStatusLabel.setText(I18n.t("nas.ds.action_fail", friendlyError(ex)));
+                    dsStatusLabel.setTextFill(Theme.ACCENT_RED);
+                });
             }
-
-            @Override
-            protected void done() {
-                try {
-                    get();
-                    refreshDownloadStationTasks(true);
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    dsStatusLabel.setText("任务操作失败: " + friendlyError(cause));
-                    dsStatusLabel.setForeground(Theme.ACCENT_RED);
-                }
-            }
-        }.execute();
+        }, "ytdl-nas-ds-ctrl");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void jumpToSelectedDsTaskDestination() {
-        int row = dsTable.getSelectedRow();
-        if (row < 0 || row >= remoteTasks.size()) {
-            JOptionPane.showMessageDialog(this, "请先选择一个远程任务。", "提示", JOptionPane.INFORMATION_MESSAGE);
+        SynologyDownloadTask task = dsTable.getSelectionModel().getSelectedItem();
+        if (task == null) {
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("nas.ds.select_task_simple"));
             return;
         }
-        String dest = remoteTasks.get(row).getDestination();
+        String dest = task.getDestination();
         switchTab(TAB_FILES);
         loadRemoteDirectory(dest != null && !dest.isEmpty() ? dest : "/");
-    }
-
-    private String getSelectedDsTaskId() {
-        int row = dsTable.getSelectedRow();
-        if (row >= 0 && row < remoteTasks.size()) {
-            return remoteTasks.get(row).getId();
-        }
-        return null;
     }
 
     private static boolean isPollingActiveStatus(SynologyDownloadTask t) {
@@ -995,31 +876,27 @@ public final class SynologyNasPanel extends JPanel {
     }
 
     private void startDsPolling() {
-        if (!dsPollTimer.isRunning()) {
-            dsPollTimer.start();
+        if (dsPollTimeline.getStatus() != Timeline.Status.RUNNING) {
+            dsPollTimeline.play();
         }
     }
 
     private void stopDsPolling() {
-        if (dsPollTimer.isRunning()) {
-            dsPollTimer.stop();
+        if (dsPollTimeline.getStatus() == Timeline.Status.RUNNING) {
+            dsPollTimeline.stop();
         }
     }
-
-    // ======================================================================
-    // Shared Helpers & Interactive TLS/2FA Recovery
-    // ======================================================================
 
     private boolean ensureRemoteProtocolReady() {
         NasConfig nas = config.getNas();
         if (nas == null || !nas.isConfigured()) {
-            fileStatusLabel.setText("请先在「偏好设置」中启用并配置群晖 NAS 连接。");
-            fileStatusLabel.setForeground(Theme.ACCENT_AMBER);
+            fileStatusLabel.setText(I18n.t("nas.status.need_setup"));
+            fileStatusLabel.setTextFill(Theme.ACCENT_AMBER);
             return false;
         }
         if (nas.getProtocol() == NasConfig.NasProtocol.SMB_STAGING) {
-            fileStatusLabel.setText("当前为仅 SMB 暂存模式，文件浏览需在设置中切换为 DSM Web API 或 WebDAV。");
-            fileStatusLabel.setForeground(Theme.ACCENT_AMBER);
+            fileStatusLabel.setText(I18n.t("nas.status.smb_only"));
+            fileStatusLabel.setTextFill(Theme.ACCENT_AMBER);
             return false;
         }
         return true;
@@ -1028,13 +905,13 @@ public final class SynologyNasPanel extends JPanel {
     private boolean ensureDsmProtocolReady() {
         NasConfig nas = config.getNas();
         if (nas == null || !nas.isConfigured()) {
-            dsStatusLabel.setText("请先在「偏好设置」中启用并配置群晖 NAS。");
-            dsStatusLabel.setForeground(Theme.ACCENT_AMBER);
+            dsStatusLabel.setText(I18n.t("nas.ds.need_config"));
+            dsStatusLabel.setTextFill(Theme.ACCENT_AMBER);
             return false;
         }
         if (nas.getProtocol() != NasConfig.NasProtocol.DSM_API) {
-            dsStatusLabel.setText("Download Station 远程挂机需要 DSM Web API 协议。");
-            dsStatusLabel.setForeground(Theme.ACCENT_AMBER);
+            dsStatusLabel.setText(I18n.t("nas.ds.need_dsm"));
+            dsStatusLabel.setTextFill(Theme.ACCENT_AMBER);
             return false;
         }
         return true;
@@ -1043,7 +920,7 @@ public final class SynologyNasPanel extends JPanel {
     private boolean handleInteractiveAuthOrTls(Throwable cause, Runnable retryAction) {
         if (cause instanceof NasTlsException) {
             NasTlsException tlsEx = (NasTlsException) cause;
-            if (NasCertTrustDialog.showAndConfirm(this, tlsEx)) {
+            if (NasCertTrustDialog.showAndConfirm(ownerWindow(), tlsEx)) {
                 config.getNas().setTrustedCertSha256(tlsEx.getSha256Fingerprint());
                 config.save();
                 retryAction.run();
@@ -1052,75 +929,33 @@ public final class SynologyNasPanel extends JPanel {
             return false;
         }
         if (cause instanceof SynologyApiException && ((SynologyApiException) cause).isOtpRequired()) {
-            String otp = NasOtpDialog.promptOtp(this, config.getNas().getUsername());
+            String otp = NasOtpDialog.promptOtp(ownerWindow(), config.getNas().getUsername());
             if (otp != null && !otp.isEmpty()) {
-                new SwingWorker<Void, Void>() {
-                    @Override
-                    protected Void doInBackground() throws Exception {
+                Thread t = new Thread(() -> {
+                    try {
                         NasFileService.ConnectionTestResult res = taskManager.getNasFileService()
                                 .testConnection(config.getNas(), null, otp);
                         if (res.isSavedTrustedDeviceToken()) {
                             config.save();
                         }
-                        return null;
+                        Platform.runLater(retryAction);
+                    } catch (Exception ex) {
+                        Platform.runLater(() -> Theme.showError(ownerWindow(),
+                                I18n.t("nas.otp.fail_title"),
+                                I18n.t("nas.otp.fail_msg", friendlyError(ex))));
                     }
-
-                    @Override
-                    protected void done() {
-                        try {
-                            get();
-                            retryAction.run();
-                        } catch (Exception ex) {
-                            Throwable c = ex.getCause() != null ? ex.getCause() : ex;
-                            JOptionPane.showMessageDialog(SynologyNasPanel.this,
-                                    "2FA 登录失败: " + friendlyError(c), "验证失败", JOptionPane.ERROR_MESSAGE);
-                        }
-                    }
-                }.execute();
+                }, "ytdl-nas-otp-verify");
+                t.setDaemon(true);
+                t.start();
                 return true;
             }
         }
         return false;
     }
 
-    private static JTable createDarkTable(DefaultTableModel model) {
-        JTable table = new JTable(model);
-        table.setBackground(Theme.BG_CARD);
-        table.setForeground(Theme.TEXT_PRIMARY);
-        table.setSelectionBackground(Theme.PILL_BLUE_BG);
-        table.setSelectionForeground(Theme.TEXT_PRIMARY);
-        table.setGridColor(Theme.BORDER_SUBTLE);
-        table.setRowHeight(32);
-        table.setShowVerticalLines(false);
-        table.setFillsViewportHeight(true);
-        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        table.getTableHeader().setBackground(Theme.BG_SIDEBAR);
-        table.getTableHeader().setForeground(Theme.TEXT_SECONDARY);
-        table.getTableHeader().setFont(Theme.FONT_SMALL_BOLD);
-        table.getTableHeader().setReorderingAllowed(false);
-
-        DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer() {
-            @Override
-            public Component getTableCellRendererComponent(JTable tbl, Object value, boolean isSelected,
-                                                           boolean hasFocus, int row, int column) {
-                JLabel lbl = (JLabel) super.getTableCellRendererComponent(tbl, value, isSelected, false, row, column);
-                lbl.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-                if (!isSelected) {
-                    lbl.setBackground(row % 2 == 0 ? Theme.BG_CARD : Theme.BG_CARD_HOVER);
-                    lbl.setForeground(column == 0 ? Theme.TEXT_PRIMARY : Theme.TEXT_SECONDARY);
-                }
-                return lbl;
-            }
-        };
-        for (int i = 0; i < table.getColumnCount(); i++) {
-            table.getColumnModel().getColumn(i).setCellRenderer(cellRenderer);
-        }
-        return table;
-    }
-
     private static String friendlyError(Throwable cause) {
         if (cause == null) {
-            return "未知错误";
+            return I18n.t("common.unknown_error");
         }
         if (cause instanceof SynologyApiException) {
             return ((SynologyApiException) cause).getUserMessage();

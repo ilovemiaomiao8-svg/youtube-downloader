@@ -11,37 +11,40 @@ import com.ytdl.net.HttpHelper;
 import com.ytdl.net.InputClassifier;
 import com.ytdl.util.FormatUtils;
 import com.ytdl.youtube.VideoInfo;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.collections.FXCollections;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.TransferMode;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.stage.DirectoryChooser;
+import javafx.stage.FileChooser;
+import javafx.stage.Stage;
+import javafx.util.Duration;
 
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JComboBox;
-import javax.swing.JFileChooser;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
-import javax.swing.TransferHandler;
-import javax.swing.filechooser.FileNameExtensionFilter;
-import java.awt.BorderLayout;
-import java.awt.CardLayout;
-import java.awt.Color;
-import java.awt.Component;
-import java.awt.Desktop;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.GridLayout;
-import java.awt.Insets;
-import java.awt.Toolkit;
-import java.awt.datatransfer.DataFlavor;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,12 +57,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Antigravity-inspired desktop workspace with left navigation sidebar, floating URL composer,
- * real-time multi-task download feed, dedicated terminal log view, and inline settings page.
+ * YTDL Studio modern desktop workspace powered by JavaFX 21 + AtlantaFX (PrimerDark).
+ * Supports automatic OS locale detection and instant Chinese / English language switching.
  */
-public final class MainWindow extends JFrame {
+public final class MainWindow {
+
+    private static final AtomicReference<CliOptions> PENDING_OPTIONS = new AtomicReference<>();
+    private static final AtomicReference<MainWindow> ACTIVE_WINDOW = new AtomicReference<>();
 
     private enum NavPage {
         ALL_TASKS,
@@ -73,20 +80,24 @@ public final class MainWindow extends JFrame {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    private static final String[] QUALITY_LABELS = {
-            "最佳画质 (推荐)",
-            "4K 超清 · 2160p",
-            "2K 超清 · 1440p",
-            "1080p 全高清",
-            "720p 高清",
-            "480p 标清",
-            "360p 快速直下",
-            "仅音频 · M4A"
-    };
     private static final String[] QUALITY_VALUES = {
             "best", "2160p", "1440p", "1080p", "720p", "480p", "progressive", "audio"
     };
 
+    private static String[] qualityLabels() {
+        return new String[]{
+                I18n.t("composer.quality.best"),
+                I18n.t("composer.quality.4k"),
+                I18n.t("composer.quality.2k"),
+                I18n.t("composer.quality.1080p"),
+                I18n.t("composer.quality.720p"),
+                I18n.t("composer.quality.480p"),
+                I18n.t("composer.quality.360p"),
+                I18n.t("composer.quality.audio")
+        };
+    }
+
+    private final Stage stage;
     private final GuiConfig config;
     private final DownloadTaskManager taskManager;
 
@@ -100,54 +111,51 @@ public final class MainWindow extends JFrame {
     private final Theme.SidebarNavItem navSettingsBtn;
 
     // Sidebar status dock
-    private final JLabel sidebarSpeedValue;
-    private final JLabel sidebarActiveHint;
+    private final Label sidebarSpeedValue;
+    private final Label sidebarActiveHint;
     private final Theme.PillBadge engineBadge;
-    private final Theme.ModernButton snailModeBtn;
-    private final Theme.ModernButton biliStatusBtn;
+    private final Button snailModeBtn;
+    private final Button biliStatusBtn;
 
-    // Workspace CardLayout
-    private final CardLayout workspaceCards = new CardLayout();
-    private final JPanel workspaceHost = new JPanel(workspaceCards);
+    // Workspace pages
+    private final VBox downloadsPage;
+    private final SynologyNasPanel synologyNasPanel;
+    private final TorrentSearchPanel torrentSearchPanel;
+    private final VBox logsPage;
+    private final SettingsPanel settingsPanel;
     private NavPage currentPage = NavPage.ALL_TASKS;
 
     // Downloads page widgets
-    private final JLabel pageHeadingLabel;
-    private final Theme.RoundedCardPanel composerCard;
-    private final Theme.PlaceholderTextField urlField;
-    private final Theme.ModernButton parseBtn;
-    private final Theme.ModernButton quickDownloadBtn;
-    private final JComboBox<String> qualityCombo;
-    private final Theme.ModernButton directModeBtn;
-    private final Theme.ModernButton customFmtBtn;
-    private final Theme.ModernButton autoUploadNasBtn;
-    private final Theme.ModernButton outputDirChipBtn;
+    private final Label pageHeadingLabel;
+    private final VBox composerCard;
+    private final TextField urlField;
+    private final Button parseBtn;
+    private final Button quickDownloadBtn;
+    private final ComboBox<String> qualityCombo;
+    private final Button directModeBtn;
+    private final Button customFmtBtn;
+    private final Button autoUploadNasBtn;
+    private final Button outputDirChipBtn;
 
-    private final Theme.RoundedCardPanel previewCard;
-    private final JLabel previewTitleLabel;
-    private final JLabel previewMetaLabel;
-    private final Theme.ModernButton parseAsBtBtn;
-    private final JPanel directOptionsPanel;
-    private final Theme.PlaceholderTextField directFilenameField;
-    private final Theme.PlaceholderTextField directChecksumField;
-    private final Theme.PlaceholderTextField directRefererField;
-    private final Theme.PlaceholderTextField directHeadersField;
-    private final JPanel biliNoticeBar;
-    private final JLabel biliNoticeLabel;
-    private final Theme.ModernButton noticeLoginBtn;
+    private final VBox previewCard;
+    private final Label previewTitleLabel;
+    private final Label previewMetaLabel;
+    private final Button parseAsBtBtn;
+    private final GridPane directOptionsGrid;
+    private final TextField directFilenameField;
+    private final TextField directChecksumField;
+    private final TextField directRefererField;
+    private final TextField directHeadersField;
+    private final HBox biliNoticeBar;
+    private final Label biliNoticeLabel;
+    private final Button noticeLoginBtn;
 
-    private final JPanel taskListContainer;
-    private final Map<String, TaskCardPanel> cardMap = new LinkedHashMap<String, TaskCardPanel>();
+    private final VBox taskListContainer;
+    private final Map<String, TaskCardPanel> cardMap = new LinkedHashMap<>();
     private final Set<String> dirtyTaskIds = ConcurrentHashMap.newKeySet();
-
-    // NAS, Search, Logs & Settings pages
-    private final SynologyNasPanel synologyNasPanel;
-    private final TorrentSearchPanel torrentSearchPanel;
-    private final JTextArea logArea;
-    private final SettingsPanel settingsPanel;
+    private final TextArea logArea;
 
     private volatile boolean composerUploadToNas;
-
     private volatile VideoInfo currentParsedInfo;
     private volatile TorrentMetadata currentParsedTorrent;
     private volatile DirectFileMetadata currentParsedDirect;
@@ -155,306 +163,309 @@ public final class MainWindow extends JFrame {
     private volatile String customFormatSpec;
     private volatile String customBtFilesSpec;
     private volatile boolean forceDirectMode;
-    private final Timer uiRefreshTimer;
+    private final Timeline uiRefreshTimeline;
 
-    public MainWindow(CliOptions initialCliOptions) {
-        super("YTDL Studio · 视频下载工作台 v" + CliParser.APP_VERSION);
-        this.config = GuiConfig.load(initialCliOptions);
-        this.taskManager = new DownloadTaskManager(config, new TaskStore());
+    /**
+     * JavaFX Application bootstrap class invoked indirectly by {@link MainWindow#launch(CliOptions)}
+     * so {@code com.ytdl.Main} remains a non-Application launcher compatible with shaded fat JARs.
+     */
+    public static final class FxApplication extends Application {
+        @Override
+        public void start(Stage primaryStage) {
+            Theme.installApplicationTheme();
+            CliOptions opts = PENDING_OPTIONS.getAndSet(null);
+            GuiConfig cfg = GuiConfig.load(opts);
+            I18n.apply(cfg.getLanguageMode());
+            DownloadTaskManager mgr = new DownloadTaskManager(cfg, new TaskStore());
 
-        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setMinimumSize(new Dimension(980, 680));
-        setPreferredSize(new Dimension(1120, 760));
+            // Single persistent listener delegated to whichever MainWindow instance is active
+            mgr.addListener(new DownloadTaskManager.TaskListener() {
+                @Override
+                public void onTaskListChanged() {
+                    MainWindow w = ACTIVE_WINDOW.get();
+                    if (w != null) {
+                        Platform.runLater(w::rebuildTaskList);
+                    }
+                }
 
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(Theme.BG_CANVAS);
+                @Override
+                public void onTaskUpdated(DownloadTask task) {
+                    MainWindow w = ACTIVE_WINDOW.get();
+                    if (w != null) {
+                        w.dirtyTaskIds.add(task.getId());
+                    }
+                }
+
+                @Override
+                public void onLog(String message) {
+                    MainWindow w = ACTIVE_WINDOW.get();
+                    if (w != null) {
+                        Platform.runLater(() -> w.appendLog(message));
+                    }
+                }
+            });
+
+            String initUrl = (opts != null && opts.getUrl() != null) ? opts.getUrl().trim() : "";
+            MainWindow window = new MainWindow(primaryStage, cfg, mgr, NavPage.ALL_TASKS, "", initUrl);
+            window.showFirstTime();
+        }
+    }
+
+    public static void launch(final CliOptions cliOptions) {
+        PENDING_OPTIONS.set(cliOptions);
+        Application.launch(FxApplication.class);
+    }
+
+    private MainWindow(Stage stage,
+                       GuiConfig config,
+                       DownloadTaskManager taskManager,
+                       NavPage initialPage,
+                       String preservedLogs,
+                       String preservedUrl) {
+        this.stage = stage;
+        this.config = config;
+        this.taskManager = taskManager;
+        ACTIVE_WINDOW.set(this);
+
+        stage.setTitle(I18n.t("app.title", CliParser.APP_VERSION));
+        stage.setMinWidth(980);
+        stage.setMinHeight(680);
+        if (stage.getIcons().isEmpty()) {
+            Theme.applyStageIcon(stage);
+        }
+
+        BorderPane root = new BorderPane();
+        root.getStyleClass().add("app-canvas");
 
         // ==================================================================
-        // 1. Left Sidebar (Antigravity Navigation Rail + Live Status Dock)
+        // 1. Left Sidebar (Navigation Rail + Live Status Dock)
         // ==================================================================
-        JPanel sidebar = new JPanel(new BorderLayout());
-        sidebar.setBackground(Theme.BG_SIDEBAR);
-        sidebar.setPreferredSize(new Dimension(232, 0));
-        sidebar.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Theme.BORDER_SUBTLE));
+        BorderPane sidebar = new BorderPane();
+        sidebar.getStyleClass().add("app-sidebar");
+        sidebar.setPrefWidth(236);
+        sidebar.setMinWidth(236);
+        sidebar.setMaxWidth(236);
 
         // Brand header
-        JPanel brandPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        brandPanel.setOpaque(false);
-        brandPanel.setBorder(BorderFactory.createEmptyBorder(20, 16, 18, 16));
+        HBox brandPanel = new HBox(11);
+        brandPanel.setAlignment(Pos.CENTER_LEFT);
+        brandPanel.setPadding(new Insets(20, 16, 18, 16));
 
-        JLabel logoIcon = new JLabel(Icons.appLogo(28));
-        JPanel brandText = new JPanel();
-        brandText.setLayout(new BoxLayout(brandText, BoxLayout.Y_AXIS));
-        brandText.setOpaque(false);
-        JLabel brandTitle = new JLabel("YTDL Studio");
-        brandTitle.setFont(Theme.FONT_TITLE);
-        brandTitle.setForeground(Theme.TEXT_PRIMARY);
-        JLabel brandSub = new JLabel("v" + CliParser.APP_VERSION + " · Multi-Stream");
-        brandSub.setFont(Theme.FONT_SMALL_BOLD);
-        brandSub.setForeground(Theme.TEXT_MUTED);
-        brandText.add(brandTitle);
-        brandText.add(brandSub);
-
-        brandPanel.add(logoIcon);
-        brandPanel.add(brandText);
-        sidebar.add(brandPanel, BorderLayout.NORTH);
+        VBox brandText = new VBox(1);
+        Label brandTitle = new Label(I18n.t("app.brand.title"));
+        brandTitle.getStyleClass().add("brand-title");
+        Label brandSub = new Label(I18n.t("app.brand.sub", CliParser.APP_VERSION));
+        brandSub.getStyleClass().add("brand-subtitle");
+        brandText.getChildren().addAll(brandTitle, brandSub);
+        brandPanel.getChildren().addAll(Icons.appLogo(30), brandText);
+        sidebar.setTop(brandPanel);
 
         // Nav list
-        JPanel navList = new JPanel();
-        navList.setLayout(new BoxLayout(navList, BoxLayout.Y_AXIS));
-        navList.setOpaque(false);
-        navList.setBorder(BorderFactory.createEmptyBorder(4, 12, 12, 12));
+        VBox navList = new VBox(4);
+        navList.setPadding(new Insets(4, 12, 12, 12));
 
-        navList.add(sidebarSectionLabel("下载队列"));
-        navList.add(Box.createVerticalStrut(6));
+        navList.getChildren().add(sidebarSectionLabel(I18n.t("nav.section.queue")));
 
-        navAllBtn = new Theme.SidebarNavItem("全部任务", Icons.download(15, Theme.TEXT_SECONDARY));
-        navActiveBtn = new Theme.SidebarNavItem("进行中 / 暂停", Icons.bolt(15, Theme.TEXT_SECONDARY));
-        navCompletedBtn = new Theme.SidebarNavItem("已完成", Icons.checkCircle(15, Theme.TEXT_SECONDARY));
+        navAllBtn = new Theme.SidebarNavItem(I18n.t("nav.all"), Icons.download(15, Theme.TEXT_SECONDARY));
+        navActiveBtn = new Theme.SidebarNavItem(I18n.t("nav.active"), Icons.bolt(15, Theme.TEXT_SECONDARY));
+        navCompletedBtn = new Theme.SidebarNavItem(I18n.t("nav.completed"), Icons.checkCircle(15, Theme.TEXT_SECONDARY));
 
-        navAllBtn.addActionListener(e -> switchPage(NavPage.ALL_TASKS));
-        navActiveBtn.addActionListener(e -> switchPage(NavPage.ACTIVE_TASKS));
-        navCompletedBtn.addActionListener(e -> switchPage(NavPage.COMPLETED_TASKS));
+        navAllBtn.setOnAction(() -> switchPage(NavPage.ALL_TASKS));
+        navActiveBtn.setOnAction(() -> switchPage(NavPage.ACTIVE_TASKS));
+        navCompletedBtn.setOnAction(() -> switchPage(NavPage.COMPLETED_TASKS));
 
-        navList.add(navAllBtn);
-        navList.add(Box.createVerticalStrut(3));
-        navList.add(navActiveBtn);
-        navList.add(Box.createVerticalStrut(3));
-        navList.add(navCompletedBtn);
+        navList.getChildren().addAll(navAllBtn, navActiveBtn, navCompletedBtn);
 
-        navList.add(Box.createVerticalStrut(18));
-        navList.add(sidebarSectionLabel("工作台"));
-        navList.add(Box.createVerticalStrut(6));
+        Region navGap = new Region();
+        navGap.setPrefHeight(16);
+        navList.getChildren().addAll(navGap, sidebarSectionLabel(I18n.t("nav.section.workspace")));
 
-        navNasBtn = new Theme.SidebarNavItem("群晖 NAS", Icons.nasServer(15, Theme.TEXT_SECONDARY));
-        navSearchBtn = new Theme.SidebarNavItem("种子搜索", Icons.search(15, Theme.TEXT_SECONDARY));
-        navLogsBtn = new Theme.SidebarNavItem("活动日志", Icons.terminal(15, Theme.TEXT_SECONDARY));
-        navSettingsBtn = new Theme.SidebarNavItem("偏好设置", Icons.sliders(15, Theme.TEXT_SECONDARY));
+        navNasBtn = new Theme.SidebarNavItem(I18n.t("nav.nas"), Icons.nasServer(15, Theme.TEXT_SECONDARY));
+        navSearchBtn = new Theme.SidebarNavItem(I18n.t("nav.search"), Icons.search(15, Theme.TEXT_SECONDARY));
+        navLogsBtn = new Theme.SidebarNavItem(I18n.t("nav.logs"), Icons.terminal(15, Theme.TEXT_SECONDARY));
+        navSettingsBtn = new Theme.SidebarNavItem(I18n.t("nav.settings"), Icons.sliders(15, Theme.TEXT_SECONDARY));
 
-        navNasBtn.addActionListener(e -> switchPage(NavPage.SYNOLOGY_NAS));
-        navSearchBtn.addActionListener(e -> switchPage(NavPage.TORRENT_SEARCH));
-        navLogsBtn.addActionListener(e -> switchPage(NavPage.LOGS));
-        navSettingsBtn.addActionListener(e -> switchPage(NavPage.SETTINGS));
+        navNasBtn.setOnAction(() -> switchPage(NavPage.SYNOLOGY_NAS));
+        navSearchBtn.setOnAction(() -> switchPage(NavPage.TORRENT_SEARCH));
+        navLogsBtn.setOnAction(() -> switchPage(NavPage.LOGS));
+        navSettingsBtn.setOnAction(() -> switchPage(NavPage.SETTINGS));
 
-        navList.add(navNasBtn);
-        navList.add(Box.createVerticalStrut(3));
-        navList.add(navSearchBtn);
-        navList.add(Box.createVerticalStrut(3));
-        navList.add(navLogsBtn);
-        navList.add(Box.createVerticalStrut(3));
-        navList.add(navSettingsBtn);
-        navList.add(Box.createVerticalGlue());
-
-        sidebar.add(navList, BorderLayout.CENTER);
+        navList.getChildren().addAll(navNasBtn, navSearchBtn, navLogsBtn, navSettingsBtn);
+        sidebar.setCenter(navList);
 
         // Bottom live status dock inside sidebar
-        JPanel statusDock = new JPanel();
-        statusDock.setLayout(new BoxLayout(statusDock, BoxLayout.Y_AXIS));
-        statusDock.setOpaque(false);
-        statusDock.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_SUBTLE),
-                BorderFactory.createEmptyBorder(14, 14, 16, 14)
-        ));
+        VBox statusDock = new VBox(8);
+        statusDock.getStyleClass().add("sidebar-dock");
 
-        Theme.RoundedCardPanel speedCard = new Theme.RoundedCardPanel(10);
-        speedCard.setBackground(Theme.BG_INPUT);
-        speedCard.setBorderColor(Theme.BORDER_SUBTLE);
-        speedCard.setLayout(new BorderLayout(0, 4));
-        speedCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-        speedCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        speedCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+        VBox speedCard = new VBox(4);
+        speedCard.getStyleClass().add("speed-card");
 
-        JLabel speedTitle = new JLabel("实时总速率");
-        speedTitle.setFont(Theme.FONT_SMALL_BOLD);
-        speedTitle.setForeground(Theme.TEXT_MUTED);
+        Label speedTitle = new Label(I18n.t("dock.speed.title"));
+        speedTitle.setStyle("-fx-font-size: 11px; -fx-font-weight: bold;");
+        speedTitle.setTextFill(Theme.TEXT_MUTED);
 
-        sidebarSpeedValue = new JLabel("空闲");
-        sidebarSpeedValue.setFont(Theme.FONT_MONO);
-        sidebarSpeedValue.setForeground(Theme.TEXT_PRIMARY);
+        sidebarSpeedValue = new Label(I18n.t("dock.speed.idle"));
+        sidebarSpeedValue.getStyleClass().add("speed-readout");
 
-        sidebarActiveHint = new JLabel("断点续传已就绪");
-        sidebarActiveHint.setFont(Theme.FONT_SMALL_BOLD);
-        sidebarActiveHint.setForeground(Theme.TEXT_MUTED);
+        sidebarActiveHint = new Label(I18n.t("dock.hint.ready"));
+        sidebarActiveHint.setStyle("-fx-font-size: 11px;");
+        sidebarActiveHint.setTextFill(Theme.TEXT_MUTED);
+        sidebarActiveHint.setWrapText(true);
 
-        speedCard.add(speedTitle, BorderLayout.NORTH);
-        speedCard.add(sidebarSpeedValue, BorderLayout.CENTER);
-        speedCard.add(sidebarActiveHint, BorderLayout.SOUTH);
+        speedCard.getChildren().addAll(speedTitle, sidebarSpeedValue, sidebarActiveHint);
 
-        statusDock.add(speedCard);
-        statusDock.add(Box.createVerticalStrut(10));
+        engineBadge = new Theme.PillBadge(I18n.t("dock.engine.pure"), "pill-blue");
 
-        JPanel engineRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        engineRow.setOpaque(false);
-        engineRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        engineBadge = new Theme.PillBadge("Pure-Java MP4", Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG);
-        engineRow.add(engineBadge);
-        statusDock.add(engineRow);
-        statusDock.add(Box.createVerticalStrut(8));
-
-        snailModeBtn = Theme.ModernButton.subtlePill("蜗牛模式: 关");
-        snailModeBtn.setHorizontalAlignment(JLabel.LEFT);
-        snailModeBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        snailModeBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
-        snailModeBtn.setToolTipText("一键切换直链全局低速模式（512 KB/s），不覆盖设置中的默认限速");
-        snailModeBtn.addActionListener(e -> {
+        snailModeBtn = new Button();
+        snailModeBtn.getStyleClass().add("sidebar-pill");
+        snailModeBtn.setMaxWidth(Double.MAX_VALUE);
+        snailModeBtn.setGraphicTextGap(8);
+        snailModeBtn.setTooltip(new Tooltip(I18n.t("dock.snail.tooltip")));
+        snailModeBtn.setOnAction(e -> {
             taskManager.setSnailModeEnabled(!taskManager.isSnailModeEnabled());
             refreshSnailModeButton();
             updateSidebarMetrics(taskManager.getTasks());
         });
-        statusDock.add(snailModeBtn);
-        statusDock.add(Box.createVerticalStrut(6));
 
-        biliStatusBtn = Theme.ModernButton.subtlePill("B站扫码登录");
-        biliStatusBtn.setHorizontalAlignment(JLabel.LEFT);
-        biliStatusBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        biliStatusBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
-        biliStatusBtn.addActionListener(e -> openBilibiliQrLoginAndRefresh());
-        statusDock.add(biliStatusBtn);
+        biliStatusBtn = new Button();
+        biliStatusBtn.getStyleClass().add("sidebar-pill");
+        biliStatusBtn.setMaxWidth(Double.MAX_VALUE);
+        biliStatusBtn.setGraphicTextGap(8);
+        biliStatusBtn.setOnAction(e -> openBilibiliQrLoginAndRefresh());
 
-        sidebar.add(statusDock, BorderLayout.SOUTH);
-        root.add(sidebar, BorderLayout.WEST);
+        Button langQuickBtn = new Button(I18n.t("dock.lang.label"));
+        langQuickBtn.getStyleClass().add("sidebar-pill");
+        langQuickBtn.setMaxWidth(Double.MAX_VALUE);
+        langQuickBtn.setGraphic(Icons.dot(8, Theme.ACCENT_BLUE));
+        langQuickBtn.setGraphicTextGap(8);
+        langQuickBtn.setTooltip(new Tooltip(I18n.t("dock.lang.tooltip")));
+        langQuickBtn.setOnAction(e -> {
+            GuiConfig.LanguageMode next = I18n.isChinese()
+                    ? GuiConfig.LanguageMode.EN_US
+                    : GuiConfig.LanguageMode.ZH_CN;
+            config.setLanguageMode(next);
+            config.save();
+            reloadForLanguageChange();
+        });
+
+        statusDock.getChildren().addAll(speedCard, engineBadge, snailModeBtn, biliStatusBtn, langQuickBtn);
+        sidebar.setBottom(statusDock);
+        root.setLeft(sidebar);
 
         // ==================================================================
         // 2. Right Main Workspace
         // ==================================================================
-        workspaceHost.setBackground(Theme.BG_CANVAS);
 
         // --- Page A: Downloads Workspace ---
-        JPanel downloadsPage = new JPanel(new BorderLayout(0, 16));
-        downloadsPage.setBackground(Theme.BG_CANVAS);
-        downloadsPage.setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
+        downloadsPage = new VBox(14);
+        downloadsPage.getStyleClass().add("app-canvas");
+        downloadsPage.setPadding(new Insets(22, 28, 18, 28));
 
-        // Top page header + batch actions
-        JPanel topBar = new JPanel(new BorderLayout(12, 0));
-        topBar.setOpaque(false);
+        HBox topBar = new HBox(12);
+        topBar.setAlignment(Pos.CENTER_LEFT);
 
-        pageHeadingLabel = new JLabel("全部任务");
-        pageHeadingLabel.setFont(Theme.FONT_HERO);
-        pageHeadingLabel.setForeground(Theme.TEXT_PRIMARY);
+        pageHeadingLabel = new Label(I18n.t("page.all.heading"));
+        pageHeadingLabel.getStyleClass().add("page-hero");
 
-        JPanel batchActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        batchActions.setOpaque(false);
+        Region topSpacer = new Region();
+        HBox.setHgrow(topSpacer, Priority.ALWAYS);
 
-        Theme.ModernButton pauseAllBtn = Theme.ModernButton.ghost("全部暂停");
-        pauseAllBtn.addActionListener(e -> taskManager.pauseAll());
+        Button pauseAllBtn = Theme.ghostButton(I18n.t("action.pause_all"));
+        pauseAllBtn.setOnAction(e -> taskManager.pauseAll());
 
-        Theme.ModernButton resumeAllBtn = Theme.ModernButton.ghost("全部继续");
-        resumeAllBtn.addActionListener(e -> taskManager.resumeAll());
+        Button resumeAllBtn = Theme.ghostButton(I18n.t("action.resume_all"));
+        resumeAllBtn.setOnAction(e -> taskManager.resumeAll());
 
-        Theme.ModernButton clearDoneBtn = Theme.ModernButton.ghost("清除已完成");
-        clearDoneBtn.addActionListener(e -> taskManager.clearCompleted());
+        Button clearDoneBtn = Theme.ghostButton(I18n.t("action.clear_done"));
+        clearDoneBtn.setOnAction(e -> taskManager.clearCompleted());
 
-        Theme.ModernButton openOutBtn = Theme.ModernButton.secondary("打开目录");
-        openOutBtn.setIcon(Icons.folder(13, Theme.TEXT_SECONDARY));
-        openOutBtn.setIconTextGap(6);
-        openOutBtn.addActionListener(e -> openDefaultOutputDirectory());
+        Button openOutBtn = Theme.secondaryButton(I18n.t("action.open_dir"));
+        openOutBtn.setGraphic(Icons.folder(13, Theme.TEXT_SECONDARY));
+        openOutBtn.setGraphicTextGap(6);
+        openOutBtn.setOnAction(e -> openDefaultOutputDirectory());
 
-        batchActions.add(pauseAllBtn);
-        batchActions.add(resumeAllBtn);
-        batchActions.add(clearDoneBtn);
-        batchActions.add(Box.createHorizontalStrut(4));
-        batchActions.add(openOutBtn);
+        topBar.getChildren().addAll(pageHeadingLabel, topSpacer, pauseAllBtn, resumeAllBtn, clearDoneBtn, openOutBtn);
 
-        topBar.add(pageHeadingLabel, BorderLayout.WEST);
-        topBar.add(batchActions, BorderLayout.EAST);
+        // Floating Command Composer Card
+        composerCard = new VBox(0);
+        composerCard.getStyleClass().add("composer-card");
 
-        // Composer + Preview stack
-        JPanel upperStack = new JPanel();
-        upperStack.setLayout(new BoxLayout(upperStack, BoxLayout.Y_AXIS));
-        upperStack.setOpaque(false);
+        HBox inputRow = new HBox(8);
+        inputRow.setAlignment(Pos.CENTER_LEFT);
+        inputRow.getStyleClass().add("composer-input-row");
 
-        topBar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        upperStack.add(topBar);
-        upperStack.add(Box.createVerticalStrut(16));
-
-        // Antigravity-style Floating Command Composer Card
-        composerCard = new Theme.RoundedCardPanel(14);
-        composerCard.setBackground(Theme.BG_CARD);
-        composerCard.setBorderColor(Theme.BORDER_DEFAULT);
-        composerCard.setLayout(new BorderLayout(0, 0));
-        composerCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        composerCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 114));
-
-        // Composer input line (borderless inside card)
-        urlField = new Theme.PlaceholderTextField("粘贴单个/多行链接（YouTube / B站 / HTTP直链 / 磁力），或拖入 .torrent / .txt 批量文件...");
-        urlField.setFont(Theme.FONT_BODY);
-        urlField.setForeground(Theme.TEXT_PRIMARY);
-        urlField.setBackground(Theme.BG_CARD);
-        urlField.setCaretColor(Theme.ACCENT_BLUE);
-        urlField.setSelectionColor(Theme.PILL_BLUE_BG);
-        urlField.setSelectedTextColor(Theme.TEXT_PRIMARY);
-        urlField.setOpaque(false);
-        urlField.setBorder(BorderFactory.createEmptyBorder(14, 18, 12, 18));
-        urlField.addActionListener(e -> parseCurrentUrl());
-        urlField.addFocusListener(new FocusAdapter() {
-            @Override
-            public void focusGained(FocusEvent e) {
-                composerCard.setBorderColor(Theme.BORDER_FOCUS);
-            }
-
-            @Override
-            public void focusLost(FocusEvent e) {
-                composerCard.setBorderColor(Theme.BORDER_DEFAULT);
+        urlField = new TextField();
+        urlField.setPromptText(I18n.t("composer.placeholder"));
+        urlField.getStyleClass().add("composer-input");
+        urlField.setOnAction(e -> parseCurrentUrl());
+        urlField.focusedProperty().addListener((obs, oldF, focused) -> {
+            composerCard.getStyleClass().remove("composer-card-focused");
+            if (focused) {
+                composerCard.getStyleClass().add("composer-card-focused");
             }
         });
-        composerCard.add(urlField, BorderLayout.CENTER);
+        HBox.setHgrow(urlField, Priority.ALWAYS);
 
-        // Composer bottom action strip
-        JPanel composerFooter = new JPanel(new BorderLayout(10, 0));
-        composerFooter.setOpaque(false);
-        composerFooter.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_SUBTLE),
-                BorderFactory.createEmptyBorder(9, 14, 10, 14)
-        ));
+        Button pasteBtn = Theme.ghostButton(I18n.t("composer.paste"));
+        pasteBtn.setGraphic(Icons.clipboard(13, Theme.TEXT_SECONDARY));
+        pasteBtn.setGraphicTextGap(5);
+        pasteBtn.setOnAction(e -> pasteFromClipboard());
 
-        JPanel composerLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        composerLeft.setOpaque(false);
+        parseBtn = Theme.secondaryButton(I18n.t("composer.parse"));
+        parseBtn.setOnAction(e -> parseCurrentUrl());
 
-        qualityCombo = new JComboBox<String>(QUALITY_LABELS);
-        Theme.styleDarkComboBox(qualityCombo);
-        qualityCombo.setPreferredSize(new Dimension(148, 30));
-        qualityCombo.addActionListener(e -> {
+        quickDownloadBtn = Theme.primaryButton(I18n.t("composer.download_now"));
+        quickDownloadBtn.setGraphic(Icons.download(13, Color.WHITE));
+        quickDownloadBtn.setGraphicTextGap(6);
+        quickDownloadBtn.setOnAction(e -> quickDownload());
+
+        inputRow.getChildren().addAll(urlField, pasteBtn, parseBtn, quickDownloadBtn);
+
+        // Row 2: Responsive Auto-Wrapping FlowPane for Options & Tools
+        FlowPane optionsStrip = new FlowPane(8, 8);
+        optionsStrip.setAlignment(Pos.CENTER_LEFT);
+        optionsStrip.getStyleClass().add("composer-options-bar");
+
+        qualityCombo = new ComboBox<>(FXCollections.observableArrayList(qualityLabels()));
+        qualityCombo.getSelectionModel().select(0);
+        qualityCombo.getStyleClass().add("dark-combo");
+        qualityCombo.setPrefWidth(152);
+        qualityCombo.setOnAction(e -> {
             customFormatSpec = null;
             updateCustomFormatButton();
         });
 
-        customFmtBtn = Theme.ModernButton.subtlePill("自选流格式");
-        customFmtBtn.setMargin(new Insets(5, 10, 5, 10));
-        customFmtBtn.addActionListener(e -> openFormatPicker());
-
-        directModeBtn = Theme.ModernButton.subtlePill("自动识别");
-        directModeBtn.setMargin(new Insets(5, 10, 5, 10));
-        directModeBtn.setToolTipText("切换链接识别模式：自动识别（视频/BT/文件直链）或强制按 HTTP 普通文件直链下载");
-        directModeBtn.addActionListener(e -> {
+        directModeBtn = Theme.chipButton(I18n.t("composer.mode.auto"));
+        directModeBtn.setTooltip(new Tooltip(I18n.t("composer.mode.tooltip")));
+        directModeBtn.setOnAction(e -> {
             forceDirectMode = !forceDirectMode;
             updateDirectModeButton();
         });
 
-        Theme.ModernButton openTorrentBtn = Theme.ModernButton.subtlePill("打开 .torrent");
-        openTorrentBtn.setIcon(Icons.torrent(13, Theme.PILL_VIOLET_FG));
-        openTorrentBtn.setIconTextGap(6);
-        openTorrentBtn.setMargin(new Insets(5, 10, 5, 10));
-        openTorrentBtn.addActionListener(e -> chooseTorrentFileAndParse());
+        customFmtBtn = Theme.chipButton(I18n.t("composer.fmt.default"));
+        customFmtBtn.setOnAction(e -> openFormatPicker());
 
-        outputDirChipBtn = Theme.ModernButton.subtlePill("");
-        outputDirChipBtn.setIcon(Icons.folder(13, Theme.TEXT_MUTED));
-        outputDirChipBtn.setIconTextGap(6);
-        outputDirChipBtn.setMargin(new Insets(5, 10, 5, 10));
-        outputDirChipBtn.addActionListener(e -> chooseQuickOutputDir());
+        Button openTorrentBtn = Theme.chipButton(I18n.t("composer.open_torrent"));
+        openTorrentBtn.setGraphic(Icons.torrent(13, Theme.PILL_VIOLET_FG));
+        openTorrentBtn.setGraphicTextGap(6);
+        openTorrentBtn.setOnAction(e -> chooseTorrentFileAndParse());
+
+        outputDirChipBtn = Theme.chipButton("");
+        outputDirChipBtn.setGraphic(Icons.folder(13, Theme.TEXT_MUTED));
+        outputDirChipBtn.setGraphicTextGap(6);
+        outputDirChipBtn.setOnAction(e -> chooseQuickOutputDir());
         refreshOutputDirChip();
 
         composerUploadToNas = config.getNas().isConfigured() && config.getNas().isAutoUploadAfterDownload();
-        autoUploadNasBtn = Theme.ModernButton.subtlePill("传 NAS");
-        autoUploadNasBtn.setIcon(Icons.nasServer(12, Theme.TEXT_MUTED));
-        autoUploadNasBtn.setIconTextGap(5);
-        autoUploadNasBtn.setMargin(new Insets(5, 9, 5, 9));
-        autoUploadNasBtn.setToolTipText("开启后，新加入的下载任务完成后将自动上传至群晖 NAS");
-        autoUploadNasBtn.addActionListener(e -> {
+        autoUploadNasBtn = Theme.chipButton(I18n.t("composer.nas_auto"));
+        autoUploadNasBtn.setGraphic(Icons.nasServer(12, Theme.TEXT_MUTED));
+        autoUploadNasBtn.setGraphicTextGap(5);
+        autoUploadNasBtn.setTooltip(new Tooltip(I18n.t("composer.nas_auto_tooltip")));
+        autoUploadNasBtn.setOnAction(e -> {
             if (!composerUploadToNas && !config.getNas().isConfigured()) {
-                int opt = JOptionPane.showConfirmDialog(this,
-                        "尚未配置群晖 NAS 连接，是否前往「偏好设置」完成配置？",
-                        "群晖 NAS 未配置", JOptionPane.YES_NO_OPTION);
-                if (opt == JOptionPane.YES_OPTION) {
+                boolean go = Theme.showConfirm(stage, I18n.t("dialog.nas_unconfigured.title"),
+                        I18n.t("dialog.nas_unconfigured.msg"));
+                if (go) {
                     switchPage(NavPage.SETTINGS);
                 }
                 return;
@@ -464,80 +475,45 @@ public final class MainWindow extends JFrame {
         });
         refreshAutoUploadNasButton();
 
-        composerLeft.add(qualityCombo);
-        composerLeft.add(directModeBtn);
-        composerLeft.add(customFmtBtn);
-        composerLeft.add(openTorrentBtn);
-        composerLeft.add(outputDirChipBtn);
-        composerLeft.add(autoUploadNasBtn);
+        Button pushToNasBtn = Theme.chipButton(I18n.t("composer.push_nas"));
+        pushToNasBtn.setGraphic(Icons.upload(12, Theme.PILL_BLUE_FG));
+        pushToNasBtn.setGraphicTextGap(5);
+        pushToNasBtn.setTooltip(new Tooltip(I18n.t("composer.push_nas_tooltip")));
+        pushToNasBtn.setOnAction(e -> openNasDownloadStationWithComposerUrl());
 
-        JPanel composerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        composerRight.setOpaque(false);
+        optionsStrip.getChildren().addAll(
+                qualityCombo, directModeBtn, customFmtBtn, openTorrentBtn,
+                outputDirChipBtn, autoUploadNasBtn, pushToNasBtn);
 
-        Theme.ModernButton pasteBtn = Theme.ModernButton.ghost("粘贴");
-        pasteBtn.setMargin(new Insets(6, 10, 6, 10));
-        pasteBtn.addActionListener(e -> pasteFromClipboard());
+        composerCard.getChildren().addAll(inputRow, optionsStrip);
 
-        Theme.ModernButton pushToNasBtn = Theme.ModernButton.secondary("推送群晖");
-        pushToNasBtn.setMargin(new Insets(6, 10, 6, 10));
-        pushToNasBtn.setToolTipText("将当前链接发送到群晖 Download Station 远程挂机");
-        pushToNasBtn.addActionListener(e -> openNasDownloadStationWithComposerUrl());
+        // Video / BT / Direct Preview Card
+        previewCard = new VBox(10);
+        previewCard.getStyleClass().add("preview-card");
+        setNodeVisible(previewCard, false);
 
-        parseBtn = Theme.ModernButton.secondary("解析");
-        parseBtn.setMargin(new Insets(6, 14, 6, 14));
-        parseBtn.addActionListener(e -> parseCurrentUrl());
+        HBox previewMain = new HBox(12);
+        previewMain.setAlignment(Pos.CENTER_LEFT);
 
-        quickDownloadBtn = Theme.ModernButton.primary("立即下载");
-        quickDownloadBtn.setMargin(new Insets(6, 16, 6, 16));
-        quickDownloadBtn.addActionListener(e -> quickDownload());
+        VBox previewText = new VBox(4);
+        HBox.setHgrow(previewText, Priority.ALWAYS);
 
-        composerRight.add(pasteBtn);
-        composerRight.add(pushToNasBtn);
-        composerRight.add(parseBtn);
-        composerRight.add(quickDownloadBtn);
+        previewTitleLabel = new Label();
+        previewTitleLabel.getStyleClass().add("section-heading");
+        previewTitleLabel.setWrapText(true);
 
-        composerFooter.add(composerLeft, BorderLayout.WEST);
-        composerFooter.add(composerRight, BorderLayout.EAST);
-        composerCard.add(composerFooter, BorderLayout.SOUTH);
+        previewMetaLabel = new Label();
+        previewMetaLabel.getStyleClass().add("muted-label");
+        previewMetaLabel.setWrapText(true);
+        previewText.getChildren().addAll(previewTitleLabel, previewMetaLabel);
 
-        upperStack.add(composerCard);
+        HBox previewBtns = new HBox(8);
+        previewBtns.setAlignment(Pos.CENTER_RIGHT);
 
-        // Video Preview Card (shown smoothly after parsing)
-        previewCard = new Theme.RoundedCardPanel(12);
-        previewCard.setBackground(new Color(0x15, 0x1E, 0x2F));
-        previewCard.setBorderColor(new Color(0x2B, 0x3F, 0x66));
-        previewCard.setLayout(new BorderLayout(0, 10));
-        previewCard.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
-        previewCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        previewCard.setVisible(false);
-
-        JPanel previewMain = new JPanel(new BorderLayout(12, 0));
-        previewMain.setOpaque(false);
-
-        JPanel previewText = new JPanel();
-        previewText.setLayout(new BoxLayout(previewText, BoxLayout.Y_AXIS));
-        previewText.setOpaque(false);
-
-        previewTitleLabel = new JLabel();
-        previewTitleLabel.setFont(Theme.FONT_SECTION);
-        previewTitleLabel.setForeground(Theme.TEXT_PRIMARY);
-
-        previewMetaLabel = new JLabel();
-        previewMetaLabel.setFont(Theme.FONT_SMALL);
-        previewMetaLabel.setForeground(Theme.TEXT_SECONDARY);
-
-        previewText.add(previewTitleLabel);
-        previewText.add(Box.createVerticalStrut(4));
-        previewText.add(previewMetaLabel);
-
-        JPanel previewBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        previewBtns.setOpaque(false);
-
-        parseAsBtBtn = Theme.ModernButton.secondary("解析为 BT 种子");
-        parseAsBtBtn.setFont(Theme.FONT_SMALL_BOLD);
-        parseAsBtBtn.setMargin(new Insets(6, 12, 6, 12));
-        parseAsBtBtn.setVisible(false);
-        parseAsBtBtn.addActionListener(e -> {
+        parseAsBtBtn = Theme.secondaryButton(I18n.t("preview.parse_as_bt"));
+        parseAsBtBtn.getStyleClass().add("btn-sm");
+        setNodeVisible(parseAsBtBtn, false);
+        parseAsBtBtn.setOnAction(e -> {
             if (currentParsedDirect != null) {
                 String btUrl = currentParsedDirect.getFinalUrl() != null
                         ? currentParsedDirect.getFinalUrl()
@@ -549,79 +525,67 @@ public final class MainWindow extends JFrame {
             }
         });
 
-        Theme.ModernButton enqueueBtn = Theme.ModernButton.primary("加入下载队列");
-        enqueueBtn.setFont(Theme.FONT_SMALL_BOLD);
-        enqueueBtn.setMargin(new Insets(6, 14, 6, 14));
-        enqueueBtn.addActionListener(e -> enqueueParsedVideo());
+        Button enqueueBtn = Theme.primaryButton(I18n.t("preview.enqueue"));
+        enqueueBtn.getStyleClass().add("btn-sm");
+        enqueueBtn.setOnAction(e -> enqueueParsedVideo());
 
-        Theme.ModernButton closePreviewBtn = Theme.ModernButton.ghost("收起");
-        closePreviewBtn.addActionListener(e -> previewCard.setVisible(false));
+        Button closePreviewBtn = Theme.ghostButton(I18n.t("preview.collapse"));
+        closePreviewBtn.getStyleClass().add("btn-sm");
+        closePreviewBtn.setOnAction(e -> setNodeVisible(previewCard, false));
 
-        previewBtns.add(parseAsBtBtn);
-        previewBtns.add(enqueueBtn);
-        previewBtns.add(closePreviewBtn);
+        previewBtns.getChildren().addAll(parseAsBtBtn, enqueueBtn, closePreviewBtn);
+        previewMain.getChildren().addAll(previewText, previewBtns);
 
-        previewMain.add(previewText, BorderLayout.CENTER);
-        previewMain.add(previewBtns, BorderLayout.EAST);
+        // Inline Direct File options grid
+        directOptionsGrid = new GridPane();
+        directOptionsGrid.setHgap(10);
+        directOptionsGrid.setVgap(8);
+        ColumnConstraints c0 = new ColumnConstraints();
+        c0.setPercentWidth(50);
+        ColumnConstraints c1 = new ColumnConstraints();
+        c1.setPercentWidth(50);
+        directOptionsGrid.getColumnConstraints().addAll(c0, c1);
+        setNodeVisible(directOptionsGrid, false);
 
-        // Inline Direct File editable filename & optional headers/checksum panel
-        directOptionsPanel = new JPanel(new GridLayout(2, 2, 10, 8));
-        directOptionsPanel.setOpaque(false);
-        directOptionsPanel.setBorder(BorderFactory.createEmptyBorder(8, 0, 2, 0));
-        directOptionsPanel.setVisible(false);
+        directFilenameField = Theme.createDarkTextField(I18n.t("preview.direct.filename"));
+        directChecksumField = Theme.createDarkTextField(I18n.t("preview.direct.checksum"));
+        directRefererField = Theme.createDarkTextField(I18n.t("preview.direct.referer"));
+        directHeadersField = Theme.createDarkTextField(I18n.t("preview.direct.headers"));
 
-        directFilenameField = createDirectOptionField("保存文件名（留空使用推荐文件名）");
-        directChecksumField = createDirectOptionField("可选校验码，如 sha256:... 或 md5:...");
-        directRefererField = createDirectOptionField("可选 Referer（防盗链来源页）");
-        directHeadersField = createDirectOptionField("可选自定义 Headers（用分号分隔，如 Authorization: Bearer ...）");
+        directOptionsGrid.add(directFilenameField, 0, 0);
+        directOptionsGrid.add(directChecksumField, 1, 0);
+        directOptionsGrid.add(directRefererField, 0, 1);
+        directOptionsGrid.add(directHeadersField, 1, 1);
 
-        directOptionsPanel.add(directFilenameField);
-        directOptionsPanel.add(directChecksumField);
-        directOptionsPanel.add(directRefererField);
-        directOptionsPanel.add(directHeadersField);
+        biliNoticeBar = new HBox(10);
+        biliNoticeBar.setAlignment(Pos.CENTER_LEFT);
+        biliNoticeBar.getStyleClass().add("notice-bar-amber");
+        setNodeVisible(biliNoticeBar, false);
 
-        JPanel previewBody = new JPanel(new BorderLayout(0, 4));
-        previewBody.setOpaque(false);
-        previewBody.add(previewMain, BorderLayout.NORTH);
-        previewBody.add(directOptionsPanel, BorderLayout.CENTER);
-        previewCard.add(previewBody, BorderLayout.CENTER);
+        biliNoticeLabel = new Label();
+        biliNoticeLabel.setStyle("-fx-font-size: 12px;");
+        biliNoticeLabel.setTextFill(Theme.PILL_AMBER_FG);
+        biliNoticeLabel.setWrapText(true);
+        HBox.setHgrow(biliNoticeLabel, Priority.ALWAYS);
 
-        // Optional Bilibili HD / Direct HTML warning notice strip
-        biliNoticeBar = new JPanel(new BorderLayout(10, 0));
-        biliNoticeBar.setOpaque(true);
-        biliNoticeBar.setBackground(Theme.PILL_AMBER_BG);
-        biliNoticeBar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0x52, 0x3D, 0x16), 1, true),
-                BorderFactory.createEmptyBorder(7, 12, 7, 12)
-        ));
-        biliNoticeLabel = new JLabel();
-        biliNoticeLabel.setFont(Theme.FONT_SMALL);
-        biliNoticeLabel.setForeground(Theme.PILL_AMBER_FG);
+        noticeLoginBtn = Theme.secondaryButton(I18n.t("preview.unlock_hd"));
+        noticeLoginBtn.getStyleClass().add("btn-sm");
+        noticeLoginBtn.setOnAction(e -> openBilibiliQrLoginAndRefresh());
 
-        noticeLoginBtn = Theme.ModernButton.secondary("扫码解锁高清");
-        noticeLoginBtn.addActionListener(e -> openBilibiliQrLoginAndRefresh());
-
-        biliNoticeBar.add(biliNoticeLabel, BorderLayout.CENTER);
-        biliNoticeBar.add(noticeLoginBtn, BorderLayout.EAST);
-        biliNoticeBar.setVisible(false);
-        previewCard.add(biliNoticeBar, BorderLayout.SOUTH);
-
-        upperStack.add(Box.createVerticalStrut(12));
-        upperStack.add(previewCard);
-
-        downloadsPage.add(upperStack, BorderLayout.NORTH);
+        biliNoticeBar.getChildren().addAll(biliNoticeLabel, noticeLoginBtn);
+        previewCard.getChildren().addAll(previewMain, directOptionsGrid, biliNoticeBar);
 
         // Task feed list
-        taskListContainer = new JPanel();
-        taskListContainer.setLayout(new BoxLayout(taskListContainer, BoxLayout.Y_AXIS));
-        taskListContainer.setBackground(Theme.BG_CANVAS);
-        taskListContainer.setBorder(BorderFactory.createEmptyBorder(2, 0, 12, 4));
+        taskListContainer = new VBox(10);
+        taskListContainer.setPadding(new Insets(2, 6, 12, 0));
 
-        JScrollPane taskScroll = new JScrollPane(taskListContainer);
-        Theme.styleDarkScrollPane(taskScroll, Theme.BG_CANVAS);
-        downloadsPage.add(taskScroll, BorderLayout.CENTER);
+        ScrollPane taskScroll = new ScrollPane(taskListContainer);
+        taskScroll.getStyleClass().add("clean-scroll");
+        taskScroll.setFitToWidth(true);
+        taskScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        VBox.setVgrow(taskScroll, Priority.ALWAYS);
 
-        workspaceHost.add(downloadsPage, "DOWNLOADS");
+        downloadsPage.getChildren().addAll(topBar, composerCard, previewCard, taskScroll);
 
         // --- Page A1: Synology NAS Workspace ---
         synologyNasPanel = new SynologyNasPanel(
@@ -641,7 +605,6 @@ public final class MainWindow extends JFrame {
                 },
                 this::appendLog
         );
-        workspaceHost.add(synologyNasPanel, "NAS");
 
         // --- Page A2: Torrent Search Workspace ---
         torrentSearchPanel = new TorrentSearchPanel(
@@ -657,129 +620,127 @@ public final class MainWindow extends JFrame {
                 },
                 this::appendLog
         );
-        workspaceHost.add(torrentSearchPanel, "SEARCH");
 
         // --- Page B: Full-Height Activity Log Terminal ---
-        JPanel logsPage = new JPanel(new BorderLayout(0, 14));
-        logsPage.setBackground(Theme.BG_CANVAS);
-        logsPage.setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
+        logsPage = new VBox(14);
+        logsPage.getStyleClass().add("app-canvas");
+        logsPage.setPadding(new Insets(22, 28, 20, 28));
 
-        JPanel logsHeader = new JPanel(new BorderLayout());
-        logsHeader.setOpaque(false);
-        JLabel logsTitle = new JLabel("活动日志");
-        logsTitle.setFont(Theme.FONT_HERO);
-        logsTitle.setForeground(Theme.TEXT_PRIMARY);
+        HBox logsHeader = new HBox(12);
+        logsHeader.setAlignment(Pos.CENTER_LEFT);
+        Label logsTitle = new Label(I18n.t("logs.heading"));
+        logsTitle.getStyleClass().add("page-hero");
+        Region logsSpacer = new Region();
+        HBox.setHgrow(logsSpacer, Priority.ALWAYS);
 
-        logArea = new JTextArea();
+        logArea = new TextArea();
         logArea.setEditable(false);
-        logArea.setFont(Theme.FONT_MONO);
-        logArea.setBackground(new Color(0x0A, 0x0D, 0x12));
-        logArea.setForeground(new Color(0xCB, 0xD5, 0xE1));
-        logArea.setCaretColor(Theme.ACCENT_BLUE);
+        logArea.setWrapText(false);
+        logArea.getStyleClass().add("terminal-area");
+        if (preservedLogs != null && !preservedLogs.isEmpty()) {
+            logArea.setText(preservedLogs);
+            logArea.positionCaret(logArea.getLength());
+        }
+        VBox.setVgrow(logArea, Priority.ALWAYS);
 
-        Theme.ModernButton clearLogBtn = Theme.ModernButton.secondary("清空日志");
-        clearLogBtn.addActionListener(e -> logArea.setText(""));
+        Button clearLogBtn = Theme.secondaryButton(I18n.t("logs.clear"));
+        clearLogBtn.setOnAction(e -> logArea.clear());
 
-        logsHeader.add(logsTitle, BorderLayout.WEST);
-        logsHeader.add(clearLogBtn, BorderLayout.EAST);
-        logsPage.add(logsHeader, BorderLayout.NORTH);
+        logsHeader.getChildren().addAll(logsTitle, logsSpacer, clearLogBtn);
 
-        Theme.RoundedCardPanel terminalCard = new Theme.RoundedCardPanel(12);
-        terminalCard.setBackground(new Color(0x0A, 0x0D, 0x12));
-        terminalCard.setBorderColor(Theme.BORDER_SUBTLE);
-        terminalCard.setLayout(new BorderLayout());
-        terminalCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        VBox terminalCard = new VBox(logArea);
+        terminalCard.getStyleClass().add("terminal-card");
+        VBox.setVgrow(terminalCard, Priority.ALWAYS);
 
-        JScrollPane logScroll = new JScrollPane(logArea);
-        Theme.styleDarkScrollPane(logScroll, new Color(0x0A, 0x0D, 0x12));
-        terminalCard.add(logScroll, BorderLayout.CENTER);
-        logsPage.add(terminalCard, BorderLayout.CENTER);
-
-        workspaceHost.add(logsPage, "LOGS");
+        logsPage.getChildren().addAll(logsHeader, terminalCard);
 
         // --- Page C: Inline Settings Page ---
-        settingsPanel = new SettingsPanel(this, config, taskManager, () -> {
-            refreshOutputDirChip();
-            refreshSidebarStatus();
-            synologyNasPanel.refreshHeaderFromConfig();
-            refreshAutoUploadNasButton();
-            appendLog("偏好设置已更新（线程=" + config.getThreads() + "，并发=" + config.getMaxConcurrentTasks() + "）");
-        });
-        workspaceHost.add(settingsPanel, "SETTINGS");
+        settingsPanel = new SettingsPanel(
+                config,
+                taskManager,
+                () -> {
+                    refreshOutputDirChip();
+                    refreshSidebarStatus();
+                    synologyNasPanel.refreshHeaderFromConfig();
+                    refreshAutoUploadNasButton();
+                    appendLog(I18n.t("log.settings_updated", config.getThreads(), config.getMaxConcurrentTasks()));
+                },
+                this::reloadForLanguageChange
+        );
 
-        root.add(workspaceHost, BorderLayout.CENTER);
-        installTorrentDropHandler(root);
-        installTorrentDropHandler(urlField);
-        setContentPane(root);
+        StackPane workspaceHost = new StackPane(
+                downloadsPage, synologyNasPanel, torrentSearchPanel, logsPage, settingsPanel);
+        root.setCenter(workspaceHost);
 
-        // ==================================================================
-        // 3. Task Manager Event Wiring + 100ms Batched UI Refresh
-        // ==================================================================
-        taskManager.addListener(new DownloadTaskManager.TaskListener() {
-            @Override
-            public void onTaskListChanged() {
-                SwingUtilities.invokeLater(MainWindow.this::rebuildTaskList);
-            }
+        installDragAndDrop(root);
 
-            @Override
-            public void onTaskUpdated(DownloadTask task) {
-                dirtyTaskIds.add(task.getId());
-            }
+        Scene existingScene = stage.getScene();
+        if (existingScene != null) {
+            existingScene.setRoot(root);
+            Theme.applyStylesheet(existingScene);
+        } else {
+            Scene scene = new Scene(root, 1180, 780);
+            Theme.applyStylesheet(scene);
+            stage.setScene(scene);
+        }
 
-            @Override
-            public void onLog(String message) {
-                SwingUtilities.invokeLater(() -> appendLog(message));
-            }
-        });
+        uiRefreshTimeline = new Timeline(new KeyFrame(Duration.millis(100), e -> flushDirtyTaskCards()));
+        uiRefreshTimeline.setCycleCount(Timeline.INDEFINITE);
+        uiRefreshTimeline.play();
 
-        uiRefreshTimer = new Timer(100, e -> flushDirtyTaskCards());
-        uiRefreshTimer.start();
+        stage.setOnCloseRequest(e -> {
+            e.consume();
+            uiRefreshTimeline.stop();
+            stage.hide();
+            Thread shutdownThread = new Thread(() -> {
+                try {
+                    taskManager.shutdown();
+                } catch (Exception ignored) {
+                }
+                Platform.exit();
+                System.exit(0);
+            }, "ytdl-gui-shutdown");
+            shutdownThread.setDaemon(true);
+            shutdownThread.start();
 
-        addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(WindowEvent e) {
-                uiRefreshTimer.stop();
-                setVisible(false);
-                dispose();
-                Thread shutdownThread = new Thread(() -> {
-                    try {
-                        taskManager.shutdown();
-                    } catch (Exception ignored) {
-                    }
-                    System.exit(0);
-                }, "ytdl-gui-shutdown");
-                shutdownThread.setDaemon(true);
-                shutdownThread.start();
-
-                // Hard watchdog so a stalled native libtorrent socket/DNS teardown can never hang exit
-                Thread watchdog = new Thread(() -> {
-                    try {
-                        Thread.sleep(2500L);
-                    } catch (InterruptedException ignored) {
-                    }
-                    Runtime.getRuntime().halt(0);
-                }, "ytdl-gui-exit-watchdog");
-                watchdog.setDaemon(true);
-                watchdog.start();
-            }
+            Thread watchdog = new Thread(() -> {
+                try {
+                    Thread.sleep(2500L);
+                } catch (InterruptedException ignored) {
+                }
+                Runtime.getRuntime().halt(0);
+            }, "ytdl-gui-exit-watchdog");
+            watchdog.setDaemon(true);
+            watchdog.start();
         });
 
         refreshSidebarStatus();
-        switchPage(NavPage.ALL_TASKS);
-        pack();
-        setLocationRelativeTo(null);
+        switchPage(initialPage != null ? initialPage : NavPage.ALL_TASKS);
 
-        if (initialCliOptions != null && initialCliOptions.getUrl() != null && !initialCliOptions.getUrl().trim().isEmpty()) {
-            urlField.setText(initialCliOptions.getUrl().trim());
+        if (preservedUrl != null && !preservedUrl.isEmpty()) {
+            urlField.setText(preservedUrl);
         }
     }
 
-    private JLabel sidebarSectionLabel(String text) {
-        JLabel lbl = new JLabel(text);
-        lbl.setFont(Theme.FONT_SMALL_BOLD);
-        lbl.setForeground(Theme.TEXT_MUTED);
-        lbl.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 0));
-        lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
+    private void showFirstTime() {
+        stage.centerOnScreen();
+        stage.show();
+    }
+
+    /**
+     * Rebuilds the UI in-place on the same Stage when the user switches language,
+     * preserving active downloads, window geometry, logs, and current page.
+     */
+    private void reloadForLanguageChange() {
+        uiRefreshTimeline.stop();
+        synologyNasPanel.onWorkspaceVisibilityChanged(false);
+        I18n.apply(config.getLanguageMode());
+        new MainWindow(stage, config, taskManager, currentPage, logArea.getText(), urlField.getText());
+    }
+
+    private static Label sidebarSectionLabel(String text) {
+        Label lbl = new Label(text);
+        lbl.getStyleClass().add("sidebar-section-label");
         return lbl;
     }
 
@@ -793,26 +754,28 @@ public final class MainWindow extends JFrame {
         navLogsBtn.setActive(page == NavPage.LOGS);
         navSettingsBtn.setActive(page == NavPage.SETTINGS);
 
+        boolean showDownloads = page == NavPage.ALL_TASKS
+                || page == NavPage.ACTIVE_TASKS
+                || page == NavPage.COMPLETED_TASKS;
+
+        setNodeVisible(downloadsPage, showDownloads);
+        setNodeVisible(synologyNasPanel, page == NavPage.SYNOLOGY_NAS);
+        setNodeVisible(torrentSearchPanel, page == NavPage.TORRENT_SEARCH);
+        setNodeVisible(logsPage, page == NavPage.LOGS);
+        setNodeVisible(settingsPanel, page == NavPage.SETTINGS);
+
         synologyNasPanel.onWorkspaceVisibilityChanged(page == NavPage.SYNOLOGY_NAS);
 
-        if (page == NavPage.SYNOLOGY_NAS) {
-            workspaceCards.show(workspaceHost, "NAS");
-        } else if (page == NavPage.TORRENT_SEARCH) {
-            workspaceCards.show(workspaceHost, "SEARCH");
-        } else if (page == NavPage.LOGS) {
-            workspaceCards.show(workspaceHost, "LOGS");
-        } else if (page == NavPage.SETTINGS) {
+        if (page == NavPage.SETTINGS) {
             settingsPanel.syncFromConfig();
-            workspaceCards.show(workspaceHost, "SETTINGS");
-        } else {
+        } else if (showDownloads) {
             if (page == NavPage.ALL_TASKS) {
-                pageHeadingLabel.setText("全部任务");
+                pageHeadingLabel.setText(I18n.t("page.all.heading"));
             } else if (page == NavPage.ACTIVE_TASKS) {
-                pageHeadingLabel.setText("进行中 / 已暂停");
+                pageHeadingLabel.setText(I18n.t("page.active.heading"));
             } else {
-                pageHeadingLabel.setText("已完成");
+                pageHeadingLabel.setText(I18n.t("page.completed.heading"));
             }
-            workspaceCards.show(workspaceHost, "DOWNLOADS");
             rebuildTaskList();
         }
     }
@@ -821,102 +784,93 @@ public final class MainWindow extends JFrame {
         try {
             DownloadService svc = taskManager.createService();
             if (svc.isFfmpegAvailable()) {
-                engineBadge.updateBadge("Pure-Java + FFmpeg 4K", Theme.PILL_GREEN_BG, Theme.PILL_GREEN_FG);
+                engineBadge.update(I18n.t("dock.engine.ffmpeg"), "pill-green");
             } else {
-                engineBadge.updateBadge("Pure-Java MP4 · 1080p", Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG);
+                engineBadge.update(I18n.t("dock.engine.pure"), "pill-blue");
             }
         } catch (Exception ignored) {
         }
 
         boolean biliLoggedIn = BilibiliSessionStore.loadSavedCookieHeader() != null;
         if (biliLoggedIn) {
-            biliStatusBtn.setIcon(Icons.dot(8, Theme.ACCENT_GREEN));
-            biliStatusBtn.setText("B站已登录 (高清已解锁)");
-            biliStatusBtn.setForeground(Theme.PILL_GREEN_FG);
+            biliStatusBtn.setGraphic(Icons.dot(8, Theme.ACCENT_GREEN));
+            biliStatusBtn.setText(I18n.t("dock.bili.logged_in"));
+            biliStatusBtn.setTextFill(Theme.PILL_GREEN_FG);
         } else {
-            biliStatusBtn.setIcon(Icons.dot(8, Theme.TEXT_MUTED));
-            biliStatusBtn.setText("B站扫码登录");
-            biliStatusBtn.setForeground(Theme.TEXT_SECONDARY);
+            biliStatusBtn.setGraphic(Icons.dot(8, Theme.TEXT_MUTED));
+            biliStatusBtn.setText(I18n.t("dock.bili.login"));
+            biliStatusBtn.setTextFill(Theme.TEXT_SECONDARY);
         }
         refreshSnailModeButton();
     }
 
     private void refreshSnailModeButton() {
+        snailModeBtn.getStyleClass().remove("chip-btn-amber");
         if (taskManager.isSnailModeEnabled()) {
             long effective = taskManager.getEffectiveDirectRateLimitBytesPerSec();
-            snailModeBtn.setIcon(Icons.dot(8, Theme.ACCENT_AMBER));
-            snailModeBtn.setText("蜗牛模式: " + FormatUtils.formatSpeed(effective));
-            snailModeBtn.setPalette(Theme.PILL_AMBER_BG, new Color(0x3D, 0x2D, 0x14),
-                    Theme.PILL_AMBER_FG, Theme.ACCENT_AMBER);
+            snailModeBtn.setGraphic(Icons.dot(8, Theme.ACCENT_AMBER));
+            snailModeBtn.setText(I18n.t("dock.snail.on", FormatUtils.formatSpeed(effective)));
+            snailModeBtn.setTextFill(Theme.PILL_AMBER_FG);
+            snailModeBtn.getStyleClass().add("chip-btn-amber");
         } else {
             long configured = config.getDirectMaxDownBytesPerSec();
-            snailModeBtn.setIcon(Icons.dot(8, Theme.TEXT_MUTED));
+            snailModeBtn.setGraphic(Icons.dot(8, Theme.TEXT_MUTED));
             snailModeBtn.setText(configured > 0L
-                    ? ("蜗牛模式: 关 (" + FormatUtils.formatSpeed(configured) + ")")
-                    : "蜗牛模式: 关 (直链不限速)");
-            snailModeBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+                    ? I18n.t("dock.snail.off_limit", FormatUtils.formatSpeed(configured))
+                    : I18n.t("dock.snail.off_unlim"));
+            snailModeBtn.setTextFill(Theme.TEXT_SECONDARY);
         }
     }
 
     private void refreshOutputDirChip() {
         File dir = new File(config.getOutputDir());
         String name = dir.getName().isEmpty() ? dir.getAbsolutePath() : dir.getName();
-        outputDirChipBtn.setText("目录: " + name);
-        outputDirChipBtn.setToolTipText("保存至: " + dir.getAbsolutePath() + "（点击更改）");
+        if (name.length() > 18) {
+            name = name.substring(0, 15) + "...";
+        }
+        outputDirChipBtn.setText(I18n.t("composer.dir_chip", name));
+        outputDirChipBtn.setTooltip(new Tooltip(I18n.t("composer.dir_tooltip", dir.getAbsolutePath())));
     }
 
     private void pasteFromClipboard() {
         try {
-            Object data = Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
-            if (data instanceof String) {
-                String raw = (String) data;
-                if (InputClassifier.isMultiLineBatch(raw)) {
-                    handleBatchText(raw, "剪贴板");
-                } else {
-                    urlField.setText(raw.trim());
-                    urlField.requestFocusInWindow();
+            Clipboard cb = Clipboard.getSystemClipboard();
+            if (cb.hasString()) {
+                String raw = cb.getString();
+                if (raw != null && !raw.trim().isEmpty()) {
+                    if (InputClassifier.isMultiLineBatch(raw)) {
+                        handleBatchText(raw, I18n.t("dialog.batch.clipboard"));
+                    } else {
+                        urlField.setText(raw.trim());
+                        urlField.requestFocus();
+                    }
                 }
             }
         } catch (Exception ignored) {
         }
     }
 
-    private static Theme.PlaceholderTextField createDirectOptionField(String placeholder) {
-        Theme.PlaceholderTextField f = new Theme.PlaceholderTextField(placeholder);
-        f.setFont(Theme.FONT_SMALL);
-        f.setForeground(Theme.TEXT_PRIMARY);
-        f.setBackground(Theme.BG_INPUT);
-        f.setCaretColor(Theme.ACCENT_BLUE);
-        f.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true),
-                BorderFactory.createEmptyBorder(5, 8, 5, 8)
-        ));
-        return f;
-    }
-
     private void updateDirectModeButton() {
         if (forceDirectMode) {
-            directModeBtn.setText("强制直链");
-            directModeBtn.setPalette(new Color(0x0D, 0x2B, 0x35), new Color(0x11, 0x38, 0x45),
-                    Theme.ACCENT_CYAN, Theme.ACCENT_CYAN);
+            directModeBtn.setText(I18n.t("composer.mode.direct"));
+            Theme.setChipVariant(directModeBtn, "chip-btn-cyan");
         } else {
-            directModeBtn.setText("自动识别");
-            directModeBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+            directModeBtn.setText(I18n.t("composer.mode.auto"));
+            Theme.setChipVariant(directModeBtn, null);
         }
     }
 
     private void parseCurrentUrl() {
         final String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入 YouTube / Bilibili 视频链接、HTTP/HTTPS 文件直链，或磁力链接 / .torrent 路径 / InfoHash。",
-                    "提示", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(stage, I18n.t("common.tip"), I18n.t("dialog.input_empty.parse"));
             return;
         }
 
         final InputClassifier.Result classified = InputClassifier.classify(rawUrl, forceDirectMode);
         if (classified.getType() == InputClassifier.InputType.UNKNOWN) {
-            JOptionPane.showMessageDialog(this, "无法识别的输入格式（" + classified.getReason() + "）。\n请输入视频链接、HTTP/HTTPS 文件直链或磁力/.torrent 链接。",
-                    "输入无效", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(stage, I18n.t("dialog.input_invalid.title"),
+                    I18n.t("dialog.input_invalid.msg", classified.getReason()));
             return;
         }
         if (classified.getType() == InputClassifier.InputType.BATCH_LIST) {
@@ -927,24 +881,24 @@ public final class MainWindow extends JFrame {
         final InputClassifier.InputType inputType = classified.getType();
         final String normalizedUrl = classified.getNormalizedInput();
 
-        parseBtn.setEnabled(false);
+        parseBtn.setDisable(true);
+        quickDownloadBtn.setDisable(true);
         if (inputType == InputClassifier.InputType.BITTORRENT) {
-            parseBtn.setText("解析种子...");
-            appendLog("开始解析 BT 种子: " + normalizedUrl);
+            parseBtn.setText(I18n.t("composer.parsing_bt"));
+            appendLog(I18n.t("log.parse_bt", normalizedUrl));
         } else if (inputType == InputClassifier.InputType.DIRECT_HTTP) {
-            parseBtn.setText("探测文件...");
-            appendLog("开始探测直链文件: " + normalizedUrl);
+            parseBtn.setText(I18n.t("composer.probing"));
+            appendLog(I18n.t("log.parse_direct", normalizedUrl));
         } else {
-            parseBtn.setText("解析中...");
-            appendLog("开始解析视频: " + normalizedUrl);
+            parseBtn.setText(I18n.t("composer.parsing"));
+            appendLog(I18n.t("log.parse_video", normalizedUrl));
         }
-        quickDownloadBtn.setEnabled(false);
 
         Thread t = new Thread(() -> {
             try {
                 if (inputType == InputClassifier.InputType.BITTORRENT) {
                     TorrentMetadata meta = taskManager.fetchBtMetadata(normalizedUrl);
-                    SwingUtilities.invokeLater(() -> {
+                    Platform.runLater(() -> {
                         currentParsedInfo = null;
                         currentParsedDirect = null;
                         currentParsedTorrent = meta;
@@ -953,15 +907,15 @@ public final class MainWindow extends JFrame {
                         customBtFilesSpec = null;
                         updateCustomFormatButton();
                         showTorrentPreview(meta);
-                        parseBtn.setEnabled(true);
-                        parseBtn.setText("解析");
-                        quickDownloadBtn.setEnabled(true);
-                        appendLog("BT 种子解析成功: " + meta.getName() + " (" + meta.getNonPadFileCount()
-                                + " 个文件, " + FormatUtils.formatBytes(meta.getTotalSize()) + ")");
+                        parseBtn.setDisable(false);
+                        parseBtn.setText(I18n.t("composer.parse"));
+                        quickDownloadBtn.setDisable(false);
+                        appendLog(I18n.t("log.parse_bt_ok", meta.getName(), meta.getNonPadFileCount(),
+                                FormatUtils.formatBytes(meta.getTotalSize())));
                     });
                 } else if (inputType == InputClassifier.InputType.DIRECT_HTTP) {
                     DirectFileMetadata meta = taskManager.probeDirect(normalizedUrl, null);
-                    SwingUtilities.invokeLater(() -> {
+                    Platform.runLater(() -> {
                         currentParsedInfo = null;
                         currentParsedTorrent = null;
                         currentParsedDirect = meta;
@@ -970,17 +924,20 @@ public final class MainWindow extends JFrame {
                         customBtFilesSpec = null;
                         updateCustomFormatButton();
                         showDirectPreview(meta);
-                        parseBtn.setEnabled(true);
-                        parseBtn.setText("解析");
-                        quickDownloadBtn.setEnabled(true);
-                        appendLog("直链文件探测成功: " + meta.getSuggestedFilename() + " ("
-                                + (meta.isKnownLength() ? FormatUtils.formatBytes(meta.getContentLength()) : "未知大小")
-                                + ", " + (meta.isSupportsRange() ? "支持断点续传" : "单流") + ")");
+                        parseBtn.setDisable(false);
+                        parseBtn.setText(I18n.t("composer.parse"));
+                        quickDownloadBtn.setDisable(false);
+                        appendLog(I18n.t("log.parse_direct_ok",
+                                meta.getSuggestedFilename(),
+                                meta.isKnownLength() ? FormatUtils.formatBytes(meta.getContentLength())
+                                        : I18n.t("preview.direct.size_unknown"),
+                                meta.isSupportsRange() ? I18n.t("preview.direct.range_yes")
+                                        : I18n.t("preview.direct.range_no")));
                     });
                 } else {
                     DownloadService svc = taskManager.createService();
                     VideoInfo info = svc.fetchInfoWithoutPrompt(normalizedUrl);
-                    SwingUtilities.invokeLater(() -> {
+                    Platform.runLater(() -> {
                         currentParsedTorrent = null;
                         currentParsedDirect = null;
                         currentParsedInfo = info;
@@ -989,21 +946,20 @@ public final class MainWindow extends JFrame {
                         customBtFilesSpec = null;
                         updateCustomFormatButton();
                         showVideoPreview(info);
-                        parseBtn.setEnabled(true);
-                        parseBtn.setText("解析");
-                        quickDownloadBtn.setEnabled(true);
-                        appendLog("解析成功: " + info.getTitle() + " (" + info.getFormats().size() + " 个可用流)");
+                        parseBtn.setDisable(false);
+                        parseBtn.setText(I18n.t("composer.parse"));
+                        quickDownloadBtn.setDisable(false);
+                        appendLog(I18n.t("log.parse_video_ok", info.getTitle(), info.getFormats().size()));
                     });
                 }
             } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    parseBtn.setEnabled(true);
-                    parseBtn.setText("解析");
-                    quickDownloadBtn.setEnabled(true);
+                Platform.runLater(() -> {
+                    parseBtn.setDisable(false);
+                    parseBtn.setText(I18n.t("composer.parse"));
+                    quickDownloadBtn.setDisable(false);
                     String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-                    appendLog("解析失败: " + msg);
-                    JOptionPane.showMessageDialog(MainWindow.this, "解析失败:\n" + msg,
-                            "解析失败", JOptionPane.ERROR_MESSAGE);
+                    appendLog(I18n.t("log.parse_fail", msg));
+                    Theme.showError(stage, I18n.t("dialog.parse_fail.title"), I18n.t("dialog.parse_fail.msg", msg));
                 });
             }
         }, "ytdl-gui-parse");
@@ -1012,14 +968,14 @@ public final class MainWindow extends JFrame {
     }
 
     private void parseDirectAsBt(String btUrl) {
-        parseBtn.setEnabled(false);
-        parseBtn.setText("解析种子...");
-        quickDownloadBtn.setEnabled(false);
-        appendLog("按 BT 种子解析动态链接: " + btUrl);
+        parseBtn.setDisable(true);
+        parseBtn.setText(I18n.t("composer.parsing_bt"));
+        quickDownloadBtn.setDisable(true);
+        appendLog(I18n.t("log.parse_as_bt", btUrl));
         Thread t = new Thread(() -> {
             try {
                 TorrentMetadata meta = taskManager.fetchBtMetadata(btUrl);
-                SwingUtilities.invokeLater(() -> {
+                Platform.runLater(() -> {
                     currentParsedInfo = null;
                     currentParsedDirect = null;
                     currentParsedTorrent = meta;
@@ -1028,20 +984,19 @@ public final class MainWindow extends JFrame {
                     customBtFilesSpec = null;
                     updateCustomFormatButton();
                     showTorrentPreview(meta);
-                    parseBtn.setEnabled(true);
-                    parseBtn.setText("解析");
-                    quickDownloadBtn.setEnabled(true);
-                    appendLog("BT 种子解析成功: " + meta.getName());
+                    parseBtn.setDisable(false);
+                    parseBtn.setText(I18n.t("composer.parse"));
+                    quickDownloadBtn.setDisable(false);
+                    appendLog(I18n.t("log.parse_bt_simple_ok", meta.getName()));
                 });
             } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    parseBtn.setEnabled(true);
-                    parseBtn.setText("解析");
-                    quickDownloadBtn.setEnabled(true);
+                Platform.runLater(() -> {
+                    parseBtn.setDisable(false);
+                    parseBtn.setText(I18n.t("composer.parse"));
+                    quickDownloadBtn.setDisable(false);
                     String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-                    appendLog("解析种子失败: " + msg);
-                    JOptionPane.showMessageDialog(MainWindow.this, "解析种子失败:\n" + msg,
-                            "解析失败", JOptionPane.ERROR_MESSAGE);
+                    appendLog(I18n.t("log.parse_bt_fail", msg));
+                    Theme.showError(stage, I18n.t("dialog.parse_fail.title"), I18n.t("dialog.parse_bt_fail.msg", msg));
                 });
             }
         }, "ytdl-gui-parse-bt");
@@ -1054,28 +1009,30 @@ public final class MainWindow extends JFrame {
         String hashShort = meta.getInfoHashHex().length() > 16
                 ? meta.getInfoHashHex().substring(0, 16) + "..."
                 : meta.getInfoHashHex();
-        String metaLine = "体积: " + FormatUtils.formatBytes(meta.getTotalSize())
-                + "   ·   文件数: " + meta.getNonPadFileCount() + " 个"
-                + "   ·   分片: " + meta.getNumPieces()
-                + "   ·   Hash: " + hashShort;
-        previewMetaLabel.setText(metaLine);
-        directOptionsPanel.setVisible(false);
-        parseAsBtBtn.setVisible(false);
-        biliNoticeBar.setVisible(false);
-        previewCard.setVisible(true);
-        revalidate();
-        repaint();
+        previewMetaLabel.setText(I18n.t("preview.bt.meta",
+                FormatUtils.formatBytes(meta.getTotalSize()),
+                meta.getNonPadFileCount(),
+                meta.getNumPieces(),
+                hashShort));
+        setNodeVisible(directOptionsGrid, false);
+        setNodeVisible(parseAsBtBtn, false);
+        setNodeVisible(biliNoticeBar, false);
+        setNodeVisible(previewCard, true);
     }
 
     private void showDirectPreview(DirectFileMetadata meta) {
         String name = meta.getSuggestedFilename() != null ? meta.getSuggestedFilename() : "download";
         previewTitleLabel.setText("[HTTP] " + name);
-        String sizeStr = meta.isKnownLength() ? FormatUtils.formatBytes(meta.getContentLength()) : "未知大小（流式）";
+        String sizeStr = meta.isKnownLength()
+                ? FormatUtils.formatBytes(meta.getContentLength())
+                : I18n.t("preview.direct.size_unknown");
         String mimeStr = meta.getContentType() != null ? meta.getContentType() : "application/octet-stream";
-        String rangeStr = meta.isSupportsRange() ? "支持多线程断点续传" : "仅支持单流下载";
-        String metaLine = "大小: " + sizeStr + "   ·   类型: " + mimeStr + "   ·   " + rangeStr;
+        String rangeStr = meta.isSupportsRange()
+                ? I18n.t("preview.direct.range_yes")
+                : I18n.t("preview.direct.range_no");
+        String metaLine = I18n.t("preview.direct.meta", sizeStr, mimeStr, rangeStr);
         if (meta.getServerDigest() != null) {
-            metaLine += "   ·   服务端校验: " + meta.getServerDigest();
+            metaLine += I18n.t("preview.direct.digest", meta.getServerDigest());
         }
         previewMetaLabel.setText(metaLine);
 
@@ -1083,127 +1040,117 @@ public final class MainWindow extends JFrame {
         directChecksumField.setText("");
         directRefererField.setText("");
         directHeadersField.setText("");
-        directOptionsPanel.setVisible(true);
-        parseAsBtBtn.setVisible(meta.isTorrentContent());
+        setNodeVisible(directOptionsGrid, true);
+        setNodeVisible(parseAsBtBtn, meta.isTorrentContent());
 
         if (meta.isHtmlWarning()) {
-            biliNoticeLabel.setText("注意：目标返回 HTML 网页（text/html），可能是登录/跳转页而非真实文件。可填写 Referer/Header 或配置 cookies.txt。");
-            noticeLoginBtn.setVisible(false);
-            biliNoticeBar.setVisible(true);
+            biliNoticeLabel.setText(I18n.t("preview.direct.html_warn"));
+            setNodeVisible(noticeLoginBtn, false);
+            setNodeVisible(biliNoticeBar, true);
         } else {
-            biliNoticeBar.setVisible(false);
+            setNodeVisible(biliNoticeBar, false);
         }
-
-        previewCard.setVisible(true);
-        revalidate();
-        repaint();
-    }
-
-    private void chooseTorrentFileAndParse() {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("选择 .torrent 种子文件");
-        fc.setFileSelectionMode(JFileChooser.FILES_ONLY);
-        fc.setFileFilter(new FileNameExtensionFilter("BitTorrent 种子文件 (*.torrent)", "torrent"));
-        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
-            urlField.setText(fc.getSelectedFile().getAbsolutePath());
-            parseCurrentUrl();
-        }
-    }
-
-    private void installTorrentDropHandler(javax.swing.JComponent target) {
-        target.setTransferHandler(new TransferHandler() {
-            @Override
-            public boolean canImport(TransferSupport support) {
-                return support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
-                        || support.isDataFlavorSupported(DataFlavor.stringFlavor);
-            }
-
-            @Override
-            @SuppressWarnings("unchecked")
-            public boolean importData(TransferSupport support) {
-                try {
-                    if (support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
-                        List<File> files = (List<File>) support.getTransferable()
-                                .getTransferData(DataFlavor.javaFileListFlavor);
-                        if (files != null && !files.isEmpty()) {
-                            List<File> txtFiles = new ArrayList<File>();
-                            List<File> torrentFiles = new ArrayList<File>();
-                            for (File f : files) {
-                                if (f != null && f.isFile()) {
-                                    String lowerName = f.getName().toLowerCase(Locale.ROOT);
-                                    if (lowerName.endsWith(".txt")) {
-                                        txtFiles.add(f);
-                                    } else if (lowerName.endsWith(".torrent")) {
-                                        torrentFiles.add(f);
-                                    }
-                                }
-                            }
-                            if (!txtFiles.isEmpty()) {
-                                List<String> allLines = new ArrayList<String>();
-                                for (File txt : txtFiles) {
-                                    allLines.addAll(Files.readAllLines(txt.toPath(), StandardCharsets.UTF_8));
-                                }
-                                String label = txtFiles.size() == 1
-                                        ? txtFiles.get(0).getName()
-                                        : (txtFiles.size() + " 个 .txt 文件");
-                                handleBatchLines(allLines, label);
-                                return true;
-                            }
-                            if (torrentFiles.size() == 1) {
-                                switchPage(NavPage.ALL_TASKS);
-                                urlField.setText(torrentFiles.get(0).getAbsolutePath());
-                                parseCurrentUrl();
-                                return true;
-                            } else if (torrentFiles.size() > 1) {
-                                List<String> paths = new ArrayList<String>();
-                                for (File tf : torrentFiles) {
-                                    paths.add(tf.getAbsolutePath());
-                                }
-                                handleBatchLines(paths, torrentFiles.size() + " 个种子文件");
-                                return true;
-                            }
-                        }
-                    } else if (support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
-                        String text = (String) support.getTransferable().getTransferData(DataFlavor.stringFlavor);
-                        if (text != null && !text.trim().isEmpty()) {
-                            if (InputClassifier.isMultiLineBatch(text)) {
-                                handleBatchText(text, support.isDrop() ? "拖放文本" : "剪贴板");
-                            } else if (!support.isDrop() && target == urlField) {
-                                urlField.replaceSelection(text.trim());
-                            } else {
-                                urlField.setText(text.trim());
-                            }
-                            return true;
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-                return false;
-            }
-        });
+        setNodeVisible(previewCard, true);
     }
 
     private void showVideoPreview(VideoInfo info) {
         previewTitleLabel.setText(info.getTitle());
-        String meta = "作者: " + info.getAuthor()
-                + "   ·   时长: " + FormatUtils.formatDuration(info.getLengthSeconds())
-                + "   ·   播放: " + FormatUtils.formatCount(info.getViewCount())
-                + "   ·   可用流: " + info.getFormats().size() + " 个";
-        previewMetaLabel.setText(meta);
-        directOptionsPanel.setVisible(false);
-        parseAsBtBtn.setVisible(false);
+        previewMetaLabel.setText(I18n.t("preview.video.meta",
+                info.getAuthor(),
+                FormatUtils.formatDuration(info.getLengthSeconds()),
+                FormatUtils.formatCount(info.getViewCount()),
+                info.getFormats().size()));
+        setNodeVisible(directOptionsGrid, false);
+        setNodeVisible(parseAsBtBtn, false);
 
         if (info.isLoginRecommended() && info.getQualityNotice() != null) {
             biliNoticeLabel.setText(info.getQualityNotice());
-            noticeLoginBtn.setVisible(true);
-            biliNoticeBar.setVisible(true);
+            setNodeVisible(noticeLoginBtn, true);
+            setNodeVisible(biliNoticeBar, true);
         } else {
-            biliNoticeBar.setVisible(false);
+            setNodeVisible(biliNoticeBar, false);
         }
+        setNodeVisible(previewCard, true);
+    }
 
-        previewCard.setVisible(true);
-        revalidate();
-        repaint();
+    private void chooseTorrentFileAndParse() {
+        FileChooser fc = new FileChooser();
+        fc.setTitle(I18n.t("dialog.choose_torrent"));
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("dialog.torrent_filter"), "*.torrent"));
+        File f = fc.showOpenDialog(stage);
+        if (f != null) {
+            urlField.setText(f.getAbsolutePath());
+            parseCurrentUrl();
+        }
+    }
+
+    private void installDragAndDrop(Node target) {
+        target.setOnDragOver(event -> {
+            Dragboard db = event.getDragboard();
+            if (db.hasFiles() || db.hasString()) {
+                event.acceptTransferModes(TransferMode.COPY_OR_MOVE);
+            }
+            event.consume();
+        });
+
+        target.setOnDragDropped(event -> {
+            Dragboard db = event.getDragboard();
+            boolean success = false;
+            try {
+                if (db.hasFiles()) {
+                    List<File> files = db.getFiles();
+                    List<File> txtFiles = new ArrayList<>();
+                    List<File> torrentFiles = new ArrayList<>();
+                    for (File f : files) {
+                        if (f != null && f.isFile()) {
+                            String lower = f.getName().toLowerCase(Locale.ROOT);
+                            if (lower.endsWith(".txt")) {
+                                txtFiles.add(f);
+                            } else if (lower.endsWith(".torrent")) {
+                                torrentFiles.add(f);
+                            }
+                        }
+                    }
+                    if (!txtFiles.isEmpty()) {
+                        List<String> allLines = new ArrayList<>();
+                        for (File txt : txtFiles) {
+                            allLines.addAll(Files.readAllLines(txt.toPath(), StandardCharsets.UTF_8));
+                        }
+                        String label = txtFiles.size() == 1
+                                ? txtFiles.get(0).getName()
+                                : I18n.t("dialog.batch.txt_multi", txtFiles.size());
+                        handleBatchLines(allLines, label);
+                        success = true;
+                    } else if (torrentFiles.size() == 1) {
+                        switchPage(NavPage.ALL_TASKS);
+                        urlField.setText(torrentFiles.get(0).getAbsolutePath());
+                        parseCurrentUrl();
+                        success = true;
+                    } else if (torrentFiles.size() > 1) {
+                        List<String> paths = new ArrayList<>();
+                        for (File tf : torrentFiles) {
+                            paths.add(tf.getAbsolutePath());
+                        }
+                        handleBatchLines(paths, I18n.t("dialog.batch.torrent_multi", torrentFiles.size()));
+                        success = true;
+                    }
+                } else if (db.hasString()) {
+                    String text = db.getString();
+                    if (text != null && !text.trim().isEmpty()) {
+                        if (InputClassifier.isMultiLineBatch(text)) {
+                            handleBatchText(text, I18n.t("dialog.batch.drop_text"));
+                        } else {
+                            switchPage(NavPage.ALL_TASKS);
+                            urlField.setText(text.trim());
+                        }
+                        success = true;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            event.setDropCompleted(success);
+            event.consume();
+        });
     }
 
     private void quickDownload() {
@@ -1213,14 +1160,13 @@ public final class MainWindow extends JFrame {
     private void quickDownloadWithRemoteDir(String remoteDirOverride) {
         String rawUrl = urlField.getText().trim();
         if (rawUrl.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入视频链接、HTTP/HTTPS 文件直链、磁力链接、InfoHash 或选择 .torrent 文件。",
-                    "提示", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(stage, I18n.t("common.tip"), I18n.t("dialog.input_empty.dl"));
             return;
         }
         InputClassifier.Result classified = InputClassifier.classify(rawUrl, forceDirectMode);
         if (classified.getType() == InputClassifier.InputType.UNKNOWN) {
-            JOptionPane.showMessageDialog(this, "无法识别的输入格式（" + classified.getReason() + "）。",
-                    "输入无效", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(stage, I18n.t("dialog.input_invalid.title"),
+                    I18n.t("dialog.input_invalid.msg", classified.getReason()));
             return;
         }
         if (classified.getType() == InputClassifier.InputType.BATCH_LIST) {
@@ -1228,7 +1174,7 @@ public final class MainWindow extends JFrame {
             return;
         }
         String normalizedUrl = classified.getNormalizedInput();
-        DownloadTask createdTask = null;
+        DownloadTask createdTask;
         if (classified.getType() == InputClassifier.InputType.BITTORRENT) {
             TorrentMetadata matchedMeta = normalizedUrl.equals(currentParsedUrl) ? currentParsedTorrent : null;
             String filesSpec = (matchedMeta != null) ? customBtFilesSpec : null;
@@ -1267,11 +1213,13 @@ public final class MainWindow extends JFrame {
 
     private void refreshAutoUploadNasButton() {
         if (composerUploadToNas) {
-            autoUploadNasBtn.setText("完成后传 NAS ✓");
-            autoUploadNasBtn.setPalette(Theme.PILL_GREEN_BG, Theme.PILL_GREEN_BG, Theme.PILL_GREEN_FG, Theme.ACCENT_GREEN);
+            autoUploadNasBtn.setText(I18n.t("composer.nas_auto_on"));
+            autoUploadNasBtn.setGraphic(Icons.nasServer(12, Theme.PILL_GREEN_FG));
+            Theme.setChipVariant(autoUploadNasBtn, "chip-btn-green");
         } else {
-            autoUploadNasBtn.setText("完成后传 NAS");
-            autoUploadNasBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+            autoUploadNasBtn.setText(I18n.t("composer.nas_auto"));
+            autoUploadNasBtn.setGraphic(Icons.nasServer(12, Theme.TEXT_MUTED));
+            Theme.setChipVariant(autoUploadNasBtn, null);
         }
     }
 
@@ -1309,8 +1257,8 @@ public final class MainWindow extends JFrame {
                 ChecksumVerifier.ChecksumSpec spec = ChecksumVerifier.parseSpec(rawChecksum);
                 normalizedChecksum = spec != null ? spec.toNormalizedString() : null;
             } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(this, "校验码格式错误：\n" + ex.getMessage(),
-                        "校验码无效", JOptionPane.WARNING_MESSAGE);
+                Theme.showWarning(stage, I18n.t("dialog.checksum_invalid.title"),
+                        I18n.t("dialog.checksum_invalid.msg", ex.getMessage()));
                 return;
             }
         }
@@ -1318,8 +1266,8 @@ public final class MainWindow extends JFrame {
         try {
             headers = parseDirectHeadersFromUi();
         } catch (IllegalArgumentException ex) {
-            JOptionPane.showMessageDialog(this, "自定义 Header 格式错误：\n" + ex.getMessage(),
-                    "Header 无效", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(stage, I18n.t("dialog.header_invalid.title"),
+                    I18n.t("dialog.header_invalid.msg", ex.getMessage()));
             return;
         }
         DownloadTask dTask = taskManager.enqueueDirect(
@@ -1332,7 +1280,7 @@ public final class MainWindow extends JFrame {
     }
 
     private Map<String, String> parseDirectHeadersFromUi() {
-        Map<String, String> map = new LinkedHashMap<String, String>();
+        Map<String, String> map = new LinkedHashMap<>();
         String referer = directRefererField.getText().trim();
         if (!referer.isEmpty()) {
             HttpHelper.validateHeader("Referer", referer);
@@ -1348,7 +1296,7 @@ public final class MainWindow extends JFrame {
                 }
                 int colon = p.indexOf(':');
                 if (colon <= 0) {
-                    throw new IllegalArgumentException("每条 Header 需为 'Name: Value' 格式: " + p);
+                    throw new IllegalArgumentException(I18n.t("dialog.header_format_err", p));
                 }
                 String k = p.substring(0, colon).trim();
                 String v = p.substring(colon + 1).trim();
@@ -1360,9 +1308,9 @@ public final class MainWindow extends JFrame {
     }
 
     private void clearComposerPreviewState() {
-        previewCard.setVisible(false);
-        directOptionsPanel.setVisible(false);
-        parseAsBtBtn.setVisible(false);
+        setNodeVisible(previewCard, false);
+        setNodeVisible(directOptionsGrid, false);
+        setNodeVisible(parseAsBtBtn, false);
         urlField.setText("");
         currentParsedInfo = null;
         currentParsedTorrent = null;
@@ -1375,8 +1323,8 @@ public final class MainWindow extends JFrame {
 
     private void openFormatPicker() {
         if (currentParsedTorrent != null) {
-            TorrentFilePickerDialog dlg = new TorrentFilePickerDialog(this, currentParsedTorrent, customBtFilesSpec);
-            dlg.setVisible(true);
+            TorrentFilePickerDialog dlg = new TorrentFilePickerDialog(stage, currentParsedTorrent, customBtFilesSpec);
+            dlg.showAndWait();
             if (dlg.isConfirmed()) {
                 customBtFilesSpec = dlg.getSelectedFilesSpec();
                 updateCustomFormatButton();
@@ -1384,8 +1332,7 @@ public final class MainWindow extends JFrame {
             return;
         }
         if (currentParsedInfo == null) {
-            JOptionPane.showMessageDialog(this, "请先点击「解析」（或打开 .torrent），再自选音视频流或种子文件。",
-                    "提示", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(stage, I18n.t("common.tip"), I18n.t("dialog.fmt_need_parse"));
             return;
         }
         boolean ffmpegAvailable = false;
@@ -1393,8 +1340,8 @@ public final class MainWindow extends JFrame {
             ffmpegAvailable = taskManager.createService().isFfmpegAvailable();
         } catch (Exception ignored) {
         }
-        FormatPickerDialog dlg = new FormatPickerDialog(this, currentParsedInfo, ffmpegAvailable);
-        dlg.setVisible(true);
+        FormatPickerDialog dlg = new FormatPickerDialog(stage, currentParsedInfo, ffmpegAvailable);
+        dlg.showAndWait();
         if (dlg.getSelectedFormatSpec() != null) {
             customFormatSpec = dlg.getSelectedFormatSpec();
             updateCustomFormatButton();
@@ -1405,67 +1352,61 @@ public final class MainWindow extends JFrame {
         if (currentParsedTorrent != null) {
             if (customBtFilesSpec != null && !customBtFilesSpec.isEmpty()) {
                 int count = customBtFilesSpec.split(",").length;
-                customFmtBtn.setText("已选 " + count + " 个文件");
-                customFmtBtn.setPalette(Theme.PILL_VIOLET_BG, Theme.PILL_VIOLET_BG, Theme.PILL_VIOLET_FG, Theme.ACCENT_VIOLET);
+                customFmtBtn.setText(I18n.t("composer.fmt.bt_selected", count));
+                Theme.setChipVariant(customFmtBtn, "chip-btn-violet");
             } else {
-                customFmtBtn.setText("自选种子文件");
-                customFmtBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+                customFmtBtn.setText(I18n.t("composer.fmt.bt_default"));
+                Theme.setChipVariant(customFmtBtn, null);
             }
         } else if (customFormatSpec != null && !customFormatSpec.isEmpty()) {
-            customFmtBtn.setText("流: " + customFormatSpec);
-            customFmtBtn.setPalette(Theme.PILL_BLUE_BG, Theme.PILL_BLUE_BG, Theme.PILL_BLUE_FG, Theme.BORDER_FOCUS);
+            customFmtBtn.setText(I18n.t("composer.fmt.selected", customFormatSpec));
+            Theme.setChipVariant(customFmtBtn, "chip-btn-blue");
         } else {
-            customFmtBtn.setText("自选流格式");
-            customFmtBtn.setPalette(Theme.BG_INPUT, Theme.BG_ELEVATED, Theme.TEXT_SECONDARY, Theme.BORDER_SUBTLE);
+            customFmtBtn.setText(I18n.t("composer.fmt.default"));
+            Theme.setChipVariant(customFmtBtn, null);
         }
     }
 
     private void openBilibiliQrLoginAndRefresh() {
         try {
             DownloadService svc = taskManager.createService();
-            BilibiliQrDialog dlg = new BilibiliQrDialog(this, svc);
-            dlg.setVisible(true);
+            BilibiliQrDialog dlg = new BilibiliQrDialog(stage, svc);
+            dlg.showAndWait();
             refreshSidebarStatus();
             settingsPanel.refreshBilibiliStatus();
             if (dlg.isLoginSucceeded()) {
-                appendLog("Bilibili 扫码登录成功！");
+                appendLog(I18n.t("log.bili_ok"));
                 if (currentParsedUrl != null && previewCard.isVisible()) {
                     urlField.setText(currentParsedUrl);
                     parseCurrentUrl();
                 }
             }
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "启动 Bilibili 登录失败: " + ex.getMessage(),
-                    "错误", JOptionPane.ERROR_MESSAGE);
+            Theme.showError(stage, I18n.t("common.error"), I18n.t("dialog.bili_login_fail", ex.getMessage()));
         }
     }
 
     private void chooseQuickOutputDir() {
-        JFileChooser fc = new JFileChooser(new File(config.getOutputDir()));
-        fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        fc.setDialogTitle("选择下载保存目录");
-        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
-            config.setOutputDir(fc.getSelectedFile().getAbsolutePath());
+        DirectoryChooser dc = new DirectoryChooser();
+        dc.setTitle(I18n.t("dialog.choose_save_dir"));
+        File init = new File(config.getOutputDir());
+        if (init.isDirectory()) {
+            dc.setInitialDirectory(init);
+        }
+        File chosen = dc.showDialog(stage);
+        if (chosen != null) {
+            config.setOutputDir(chosen.getAbsolutePath());
             config.save();
             refreshOutputDirChip();
         }
     }
 
     private void openDefaultOutputDirectory() {
-        try {
-            File dir = new File(config.getOutputDir());
-            if (!dir.exists()) {
-                dir.mkdirs();
-            }
-            if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().open(dir);
-            }
-        } catch (Exception ignored) {
-        }
+        Theme.openDirectoryInExplorer(new File(config.getOutputDir()));
     }
 
     private String getSelectedQualityValue() {
-        int idx = qualityCombo.getSelectedIndex();
+        int idx = qualityCombo.getSelectionModel().getSelectedIndex();
         if (idx >= 0 && idx < QUALITY_VALUES.length) {
             return QUALITY_VALUES[idx];
         }
@@ -1474,7 +1415,7 @@ public final class MainWindow extends JFrame {
 
     private List<DownloadTask> filterTasks(List<DownloadTask> all) {
         if (currentPage == NavPage.ACTIVE_TASKS) {
-            List<DownloadTask> res = new ArrayList<DownloadTask>();
+            List<DownloadTask> res = new ArrayList<>();
             for (DownloadTask t : all) {
                 if (t.getStatus() != DownloadTask.Status.COMPLETED) {
                     res.add(t);
@@ -1483,7 +1424,7 @@ public final class MainWindow extends JFrame {
             return res;
         }
         if (currentPage == NavPage.COMPLETED_TASKS) {
-            List<DownloadTask> res = new ArrayList<DownloadTask>();
+            List<DownloadTask> res = new ArrayList<>();
             for (DownloadTask t : all) {
                 if (t.getStatus() == DownloadTask.Status.COMPLETED) {
                     res.add(t);
@@ -1497,25 +1438,29 @@ public final class MainWindow extends JFrame {
     private void rebuildTaskList() {
         List<DownloadTask> allTasks = taskManager.getTasks();
         List<DownloadTask> visibleTasks = filterTasks(allTasks);
-        taskListContainer.removeAll();
+        taskListContainer.getChildren().clear();
         cardMap.clear();
 
         if (visibleTasks.isEmpty()) {
-            JPanel emptyWrap = new JPanel(new BorderLayout());
-            emptyWrap.setOpaque(false);
-            emptyWrap.setBorder(BorderFactory.createEmptyBorder(72, 20, 72, 20));
-            String headline = currentPage == NavPage.COMPLETED_TASKS ? "尚无已完成的下载" : "开始你的高速下载";
+            VBox emptyWrap = new VBox(10);
+            emptyWrap.setAlignment(Pos.CENTER);
+            emptyWrap.setPadding(new Insets(86, 24, 86, 24));
+
+            String headline = currentPage == NavPage.COMPLETED_TASKS
+                    ? I18n.t("empty.completed.title") : I18n.t("empty.active.title");
             String desc = currentPage == NavPage.COMPLETED_TASKS
-                    ? "完成的视频、直链文件或 BT 任务将会展示在这里，点击即可快速打开所在文件夹"
-                    : "粘贴 YouTube / Bilibili / 任意 HTTP/HTTPS 文件直链 / 磁力链接，或拖入 .torrent 文件 · 随时暂停与断点续传";
-            JLabel emptyLbl = new JLabel(
-                    "<html><center>"
-                            + "<div style='font-size:15px;color:#E2E8F0;font-weight:bold;'>" + headline + "</div>"
-                            + "<div style='margin-top:8px;font-size:12px;color:#64748B;'>" + desc + "</div>"
-                            + "</center></html>",
-                    JLabel.CENTER);
-            emptyWrap.add(emptyLbl, BorderLayout.CENTER);
-            taskListContainer.add(emptyWrap);
+                    ? I18n.t("empty.completed.desc") : I18n.t("empty.active.desc");
+
+            Label headLbl = new Label(headline);
+            headLbl.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #E2E8F0;");
+
+            Label descLbl = new Label(desc);
+            descLbl.setStyle("-fx-font-size: 13px; -fx-text-fill: #64748B;");
+            descLbl.setWrapText(true);
+            descLbl.setAlignment(Pos.CENTER);
+
+            emptyWrap.getChildren().addAll(headLbl, descLbl);
+            taskListContainer.getChildren().add(emptyWrap);
         } else {
             TaskCardPanel.ActionHandler handler = new TaskCardPanel.ActionHandler() {
                 @Override
@@ -1531,16 +1476,13 @@ public final class MainWindow extends JFrame {
                 @Override
                 public void onRemove(DownloadTask task) {
                     if (task.isBtTask()) {
-                        Object[] choices = {"仅移除记录（保留文件）", "移除并删除已下载文件", "取消"};
-                        int pick = JOptionPane.showOptionDialog(
-                                MainWindow.this,
-                                "确定要移除 BT 任务「" + task.getTitle() + "」吗？\n内部断点元数据会自动清理，请选择是否同时删除本地已下载数据：",
-                                "移除 BT 任务",
-                                JOptionPane.YES_NO_CANCEL_OPTION,
-                                JOptionPane.QUESTION_MESSAGE,
-                                null,
-                                choices,
-                                choices[0]
+                        int pick = Theme.showOptionDialog(
+                                stage,
+                                I18n.t("dialog.remove_bt.title"),
+                                I18n.t("dialog.remove_bt.msg", task.getTitle()),
+                                I18n.t("dialog.remove_bt.keep"),
+                                I18n.t("dialog.remove_bt.delete"),
+                                I18n.t("common.cancel")
                         );
                         if (pick == 0) {
                             taskManager.removeTask(task, false);
@@ -1566,16 +1508,12 @@ public final class MainWindow extends JFrame {
 
             for (DownloadTask task : visibleTasks) {
                 TaskCardPanel card = new TaskCardPanel(task, handler);
-                card.setAlignmentX(Component.LEFT_ALIGNMENT);
                 cardMap.put(task.getId(), card);
-                taskListContainer.add(card);
-                taskListContainer.add(Box.createVerticalStrut(10));
+                taskListContainer.getChildren().add(card);
             }
         }
 
         updateSidebarMetrics(allTasks);
-        taskListContainer.revalidate();
-        taskListContainer.repaint();
     }
 
     private void flushDirtyTaskCards() {
@@ -1586,7 +1524,8 @@ public final class MainWindow extends JFrame {
                 TaskCardPanel card = cardMap.get(id);
                 if (card != null) {
                     card.updateFromTask();
-                    if (currentPage == NavPage.ACTIVE_TASKS && card.getTask().getStatus() == DownloadTask.Status.COMPLETED) {
+                    if (currentPage == NavPage.ACTIVE_TASKS
+                            && card.getTask().getStatus() == DownloadTask.Status.COMPLETED) {
                         needListRebuild = true;
                     }
                 }
@@ -1631,33 +1570,37 @@ public final class MainWindow extends JFrame {
         navActiveBtn.setBadgeText(activeOrPaused > 0 ? String.valueOf(activeOrPaused) : null);
         navCompletedBtn.setBadgeText(completed > 0 ? String.valueOf(completed) : null);
 
+        sidebarSpeedValue.getStyleClass().remove("speed-readout-active");
         if (running > 0) {
             String speedText = upSpeed > 1.0
                     ? ("↓ " + FormatUtils.formatSpeed(downSpeed) + " · ↑ " + FormatUtils.formatSpeed(upSpeed))
                     : FormatUtils.formatSpeed(downSpeed);
             sidebarSpeedValue.setText(speedText);
-            sidebarSpeedValue.setForeground(Theme.ACCENT_CYAN);
+            sidebarSpeedValue.getStyleClass().add("speed-readout-active");
             String limitSuffix = taskManager.isSnailModeEnabled()
-                    ? (" · 蜗牛限速 " + FormatUtils.formatSpeed(taskManager.getEffectiveDirectRateLimitBytesPerSec()))
-                    : (" · 上传上限 " + (config.getBt().getMaxUploadRateKBps() > 0 ? config.getBt().getMaxUploadRateKBps() + " KB/s" : "不限"));
-            sidebarActiveHint.setText("正在运行 " + running + " 个任务" + limitSuffix);
+                    ? I18n.t("dock.hint.running_snail",
+                    FormatUtils.formatSpeed(taskManager.getEffectiveDirectRateLimitBytesPerSec()))
+                    : I18n.t("dock.hint.running_upload",
+                    config.getBt().getMaxUploadRateKBps() > 0
+                            ? config.getBt().getMaxUploadRateKBps() + " KB/s"
+                            : I18n.t("common.none"));
+            sidebarActiveHint.setText(I18n.t("dock.hint.running", running, limitSuffix));
         } else {
-            sidebarSpeedValue.setText("空闲 · 0 B/s");
-            sidebarSpeedValue.setForeground(Theme.TEXT_SECONDARY);
+            sidebarSpeedValue.setText(I18n.t("dock.speed.idle"));
             if (taskManager.isSnailModeEnabled()) {
-                sidebarActiveHint.setText("蜗牛模式已开启 · 直链限速 "
-                        + FormatUtils.formatSpeed(taskManager.getEffectiveDirectRateLimitBytesPerSec()));
+                sidebarActiveHint.setText(I18n.t("dock.hint.snail_on",
+                        FormatUtils.formatSpeed(taskManager.getEffectiveDirectRateLimitBytesPerSec())));
             } else {
                 sidebarActiveHint.setText(activeOrPaused > 0
-                        ? (activeOrPaused + " 个已暂停任务可续传")
-                        : "断点续传与护盘限速已就绪");
+                        ? I18n.t("dock.hint.paused", activeOrPaused)
+                        : I18n.t("dock.hint.ready"));
             }
         }
     }
 
     private void importBatchFile(File txtFile) {
         if (txtFile == null || !txtFile.isFile()) {
-            JOptionPane.showMessageDialog(this, "批量列表文件不存在。", "导入失败", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(stage, I18n.t("dialog.batch.import_fail"), I18n.t("dialog.batch.not_found"));
             return;
         }
         try {
@@ -1665,8 +1608,8 @@ public final class MainWindow extends JFrame {
             handleBatchLines(lines, txtFile.getName());
         } catch (Exception ex) {
             String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            appendLog("读取批量文件失败: " + msg);
-            JOptionPane.showMessageDialog(this, "读取批量文件失败：\n" + msg, "导入失败", JOptionPane.ERROR_MESSAGE);
+            appendLog(I18n.t("log.batch_read_fail", msg));
+            Theme.showError(stage, I18n.t("dialog.batch.import_fail"), I18n.t("dialog.batch.read_fail", msg));
         }
     }
 
@@ -1685,7 +1628,7 @@ public final class MainWindow extends JFrame {
         int videoCount = 0;
         int btCount = 0;
         int ignoredCount = 0;
-        List<String> previewLines = new ArrayList<String>();
+        List<String> previewLines = new ArrayList<>();
 
         for (InputClassifier.Result item : items) {
             InputClassifier.InputType t = item.getType();
@@ -1695,7 +1638,7 @@ public final class MainWindow extends JFrame {
                 tag = "[HTTP]";
             } else if (t == InputClassifier.InputType.YOUTUBE || t == InputClassifier.InputType.BILIBILI) {
                 videoCount++;
-                tag = t == InputClassifier.InputType.BILIBILI ? "[B站]" : "[YT]";
+                tag = t == InputClassifier.InputType.BILIBILI ? "[Bili]" : "[YT]";
             } else if (t == InputClassifier.InputType.BITTORRENT) {
                 btCount++;
                 tag = "[BT]";
@@ -1713,77 +1656,60 @@ public final class MainWindow extends JFrame {
 
         int validCount = directCount + videoCount + btCount;
         if (validCount == 0) {
-            JOptionPane.showMessageDialog(this,
-                    "从「" + sourceLabel + "」未识别到可下载的有效链接（已忽略 " + ignoredCount + " 条无效/不支持项）。",
-                    "批量导入", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(stage, I18n.t("dialog.batch.empty_title"),
+                    I18n.t("dialog.batch.empty_msg", sourceLabel, ignoredCount));
             return;
         }
 
         StringBuilder msg = new StringBuilder();
-        msg.append("从「").append(sourceLabel).append("」识别到 ").append(validCount).append(" 条可下载任务：\n");
-        msg.append("  · 直链文件: ").append(directCount).append(" 条\n");
-        msg.append("  · 视频链接: ").append(videoCount).append(" 条\n");
-        msg.append("  · BT 种子/磁力: ").append(btCount).append(" 条\n");
+        msg.append(I18n.t("dialog.batch.summary", sourceLabel, validCount, directCount, videoCount, btCount));
         if (ignoredCount > 0) {
-            msg.append("  · 忽略无效行: ").append(ignoredCount).append(" 条\n");
+            msg.append(I18n.t("dialog.batch.ignored", ignoredCount));
         }
-        msg.append("\n任务预览：\n");
+        msg.append(I18n.t("dialog.batch.preview"));
         for (String line : previewLines) {
             msg.append("  ").append(line).append("\n");
         }
         if (validCount > previewLines.size()) {
-            msg.append("  ... 其余 ").append(validCount - previewLines.size()).append(" 条\n");
+            msg.append(I18n.t("dialog.batch.more", validCount - previewLines.size()));
         }
-        msg.append("\n确认立即加入下载队列吗？");
+        msg.append(I18n.t("dialog.batch.ask"));
 
-        int pick = JOptionPane.showConfirmDialog(
-                this,
-                msg.toString(),
-                "确认批量导入 (" + validCount + " 条)",
-                JOptionPane.YES_NO_OPTION,
-                JOptionPane.QUESTION_MESSAGE
-        );
-        if (pick != JOptionPane.YES_OPTION) {
+        if (!Theme.showConfirm(stage, I18n.t("dialog.batch.confirm_title", validCount), msg.toString())) {
             return;
         }
 
         int enqueued = taskManager.enqueueBatch(items, getSelectedQualityValue(), config.getOutputDir());
         clearComposerPreviewState();
         switchPage(NavPage.ALL_TASKS);
-        appendLog("已从「" + sourceLabel + "」批量加入 " + enqueued + " 个任务");
+        appendLog(I18n.t("log.batch_enqueued", sourceLabel, enqueued));
     }
 
     private void promptAndRefreshDirectUrl(DownloadTask task) {
         if (task == null || !task.isDirectTask()) {
             return;
         }
-        Object input = JOptionPane.showInputDialog(
-                this,
-                "请输入「" + task.getTitle() + "」的新下载直链（系统将校验文件长度与头部字节后无损续传）：",
-                "更新下载链接",
-                JOptionPane.PLAIN_MESSAGE,
-                null,
-                null,
+        String input = Theme.showInputDialog(
+                stage,
+                I18n.t("dialog.refresh_url.title"),
+                I18n.t("dialog.refresh_url.msg", task.getTitle()),
                 task.getUrl()
         );
-        if (input == null) {
+        if (input == null || input.trim().isEmpty()) {
             return;
         }
-        String newUrl = input.toString().trim();
-        if (newUrl.isEmpty()) {
-            return;
-        }
-        appendLog("正在校验新直链并准备续传: " + task.getTitle());
+        final String newUrl = input.trim();
+        appendLog(I18n.t("log.refresh_start", task.getTitle()));
         Thread t = new Thread(() -> {
             try {
                 taskManager.refreshDirectUrl(task, newUrl);
-                SwingUtilities.invokeLater(() -> appendLog("新链接校验通过，已恢复下载: " + task.getTitle()));
+                Platform.runLater(() -> appendLog(I18n.t("log.refresh_ok", task.getTitle())));
             } catch (Exception ex) {
                 String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-                SwingUtilities.invokeLater(() -> {
-                    appendLog("更新链接失败: " + msg);
-                    JOptionPane.showMessageDialog(MainWindow.this, "更新链接失败：\n" + msg,
-                            "校验未通过", JOptionPane.ERROR_MESSAGE);
+                Platform.runLater(() -> {
+                    appendLog(I18n.t("log.refresh_fail", msg));
+                    Theme.showError(stage, I18n.t("dialog.refresh_url.fail_title"),
+                            I18n.t("dialog.refresh_url.fail_msg", msg));
                 });
             }
         }, "ytdl-gui-refresh-url");
@@ -1803,23 +1729,22 @@ public final class MainWindow extends JFrame {
         }
         File localPayload = new File(task.getTargetFilePath());
         if (!localPayload.exists()) {
-            JOptionPane.showMessageDialog(this, "本地文件已不存在，无法上传：\n" + task.getTargetFilePath(),
-                    "上传到群晖 NAS", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(stage, I18n.t("dialog.upload_nas.title"),
+                    I18n.t("dialog.upload_nas.missing", task.getTargetFilePath()));
             return;
         }
         if (!config.getNas().isConfigured()
                 || config.getNas().getProtocol() == com.ytdl.nas.NasConfig.NasProtocol.SMB_STAGING) {
-            int opt = JOptionPane.showConfirmDialog(this,
-                    "请先在「偏好设置」中启用群晖 NAS 并选择 DSM Web API 或 WebDAV 协议。\n是否立即前往设置？",
-                    "群晖 NAS 未配置", JOptionPane.YES_NO_OPTION);
-            if (opt == JOptionPane.YES_OPTION) {
+            boolean go = Theme.showConfirm(stage, I18n.t("dialog.nas_unconfigured.title"),
+                    I18n.t("dialog.nas_need_proto.msg"));
+            if (go) {
                 switchPage(NavPage.SETTINGS);
             }
             return;
         }
         String defaultDir = config.getNas().getDefaultRemoteDir();
         String chosenDir = NasRemoteFolderDialog.chooseFolder(
-                this,
+                stage,
                 taskManager.getNasFileService(),
                 config.getNas(),
                 null,
@@ -1828,26 +1753,20 @@ public final class MainWindow extends JFrame {
             return;
         }
         taskManager.enqueueNasUpload(localPayload, chosenDir.trim(), false);
-        appendLog("已加入 NAS 上传队列: " + localPayload.getName() + " -> " + chosenDir.trim());
+        appendLog(I18n.t("log.nas_upload_queued", localPayload.getName(), chosenDir.trim()));
     }
 
     private void appendLog(String msg) {
         String line = "[" + LocalTime.now().format(TIME_FMT) + "] " + msg + "\n";
-        logArea.append(line);
-        if (logArea.getDocument().getLength() > 60000) {
-            try {
-                logArea.replaceRange("", 0, 15000);
-            } catch (Exception ignored) {
-            }
+        logArea.appendText(line);
+        if (logArea.getLength() > 60000) {
+            logArea.deleteText(0, 15000);
         }
-        logArea.setCaretPosition(logArea.getDocument().getLength());
+        logArea.positionCaret(logArea.getLength());
     }
 
-    public static void launch(final CliOptions cliOptions) {
-        SwingUtilities.invokeLater(() -> {
-            Theme.installLookAndFeel();
-            MainWindow window = new MainWindow(cliOptions);
-            window.setVisible(true);
-        });
+    private static void setNodeVisible(Node n, boolean visible) {
+        n.setVisible(visible);
+        n.setManaged(visible);
     }
 }

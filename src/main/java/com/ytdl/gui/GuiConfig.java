@@ -25,12 +25,19 @@ public final class GuiConfig {
         DIRECT
     }
 
+    public enum LanguageMode {
+        AUTO,
+        ZH_CN,
+        EN_US
+    }
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private String outputDir = new File("downloads").getAbsolutePath();
     private int threads = 8;
     private int maxConcurrentTasks = 2;
     private ProxyMode proxyMode = ProxyMode.AUTO;
+    private LanguageMode languageMode = LanguageMode.AUTO;
     private String manualProxyUrl = "";
     private String cookiesPath = "";
     private String ffmpegPath = "";
@@ -156,6 +163,9 @@ public final class GuiConfig {
         if (proxyMode == null) {
             proxyMode = ProxyMode.AUTO;
         }
+        if (languageMode == null) {
+            languageMode = LanguageMode.AUTO;
+        }
         if (manualProxyUrl == null) {
             manualProxyUrl = "";
         }
@@ -208,6 +218,14 @@ public final class GuiConfig {
 
     public void setProxyMode(ProxyMode proxyMode) {
         this.proxyMode = proxyMode != null ? proxyMode : ProxyMode.AUTO;
+    }
+
+    public LanguageMode getLanguageMode() {
+        return languageMode != null ? languageMode : LanguageMode.AUTO;
+    }
+
+    public void setLanguageMode(LanguageMode languageMode) {
+        this.languageMode = languageMode != null ? languageMode : LanguageMode.AUTO;
     }
 
     public String getManualProxyUrl() {

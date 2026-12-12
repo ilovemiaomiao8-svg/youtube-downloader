@@ -2,144 +2,147 @@ package com.ytdl.gui;
 
 import com.ytdl.DownloadService;
 import com.ytdl.bilibili.BilibiliQrLogin;
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 
-import javax.swing.BorderFactory;
-import javax.swing.ImageIcon;
-import javax.swing.JDialog;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import javax.swing.SwingConstants;
-import javax.swing.SwingUtilities;
-import java.awt.BorderLayout;
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.Frame;
-import java.awt.Image;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Dark-themed modal dialog rendering an in-app Bilibili QR code for high-quality login.
+ * Bilingual dark-themed JavaFX modal dialog rendering an in-app Bilibili QR code.
  */
-public final class BilibiliQrDialog extends JDialog {
+public final class BilibiliQrDialog {
 
     private final DownloadService service;
-    private final JLabel qrImageLabel;
-    private final JLabel statusLabel;
-    private final Theme.ModernButton refreshBtn;
+    private final Stage stage;
+    private final ImageView qrImageView;
+    private final Label qrPlaceholderLabel;
+    private final Label statusLabel;
+    private final Button refreshBtn;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private boolean loginSucceeded = false;
     private Thread workerThread;
 
-    public BilibiliQrDialog(Frame owner, DownloadService service) {
-        super(owner, "Bilibili 扫码登录", true);
+    public BilibiliQrDialog(Window owner, DownloadService service) {
         this.service = service;
+        this.stage = new Stage();
+        stage.setTitle(I18n.t("bili_qr.title"));
+        stage.initModality(Modality.APPLICATION_MODAL);
+        if (owner != null) {
+            stage.initOwner(owner);
+        }
+        stage.setResizable(false);
+        Theme.applyStageIcon(stage);
 
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setResizable(false);
+        VBox root = new VBox(16);
+        root.setAlignment(Pos.CENTER);
+        root.setPadding(new Insets(24, 28, 22, 28));
+        root.getStyleClass().add("app-canvas");
 
-        JPanel root = new JPanel(new BorderLayout(0, 16));
-        root.setBackground(Theme.BG_CANVAS);
-        root.setBorder(BorderFactory.createEmptyBorder(22, 26, 20, 26));
+        Label title = new Label(I18n.t("bili_qr.heading"));
+        title.getStyleClass().add("section-heading");
 
-        JLabel title = new JLabel("使用哔哩哔哩 App 扫码登录", SwingConstants.CENTER);
-        title.setFont(Theme.FONT_SECTION);
-        title.setForeground(Theme.TEXT_PRIMARY);
-        root.add(title, BorderLayout.NORTH);
+        StackPane qrFrame = new StackPane();
+        qrFrame.setPrefSize(244, 244);
+        qrFrame.setMinSize(244, 244);
+        qrFrame.setMaxSize(244, 244);
+        qrFrame.setStyle("-fx-background-color: #FFFFFF; -fx-background-radius: 14px; "
+                + "-fx-border-color: #303B50; -fx-border-radius: 14px; -fx-padding: 10;");
 
-        JPanel center = new JPanel(new BorderLayout(0, 12));
-        center.setOpaque(false);
+        qrImageView = new ImageView();
+        qrImageView.setFitWidth(220);
+        qrImageView.setFitHeight(220);
+        qrImageView.setPreserveRatio(true);
+        qrImageView.setSmooth(true);
 
-        // White rounded backing so QR code scans instantly on dark UI
-        Theme.RoundedCardPanel qrFrame = new Theme.RoundedCardPanel(14);
-        qrFrame.setBackground(Color.WHITE);
-        qrFrame.setBorderColor(Theme.BORDER_DEFAULT);
-        qrFrame.setLayout(new BorderLayout());
-        qrFrame.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        qrPlaceholderLabel = new Label(I18n.t("bili_qr.generating"));
+        qrPlaceholderLabel.setStyle("-fx-text-fill: #64748B; -fx-font-size: 12px;");
 
-        qrImageLabel = new JLabel("正在生成二维码...", SwingConstants.CENTER);
-        qrImageLabel.setPreferredSize(new Dimension(224, 224));
-        qrImageLabel.setFont(Theme.FONT_SMALL);
-        qrImageLabel.setForeground(Theme.TEXT_MUTED);
-        qrFrame.add(qrImageLabel, BorderLayout.CENTER);
+        qrFrame.getChildren().addAll(qrImageView, qrPlaceholderLabel);
 
-        center.add(qrFrame, BorderLayout.CENTER);
+        statusLabel = new Label(I18n.t("bili_qr.connecting"));
+        statusLabel.setStyle("-fx-font-size: 12.5px;");
+        statusLabel.setTextFill(Theme.TEXT_SECONDARY);
+        statusLabel.setWrapText(true);
+        statusLabel.setMaxWidth(260);
+        statusLabel.setAlignment(Pos.CENTER);
 
-        statusLabel = new JLabel("正在连接 Bilibili 登录服务...", SwingConstants.CENTER);
-        statusLabel.setFont(Theme.FONT_SMALL);
-        statusLabel.setForeground(Theme.TEXT_SECONDARY);
-        center.add(statusLabel, BorderLayout.SOUTH);
+        HBox footer = new HBox(10);
+        footer.setAlignment(Pos.CENTER);
 
-        root.add(center, BorderLayout.CENTER);
+        refreshBtn = Theme.secondaryButton(I18n.t("bili_qr.refresh"));
+        refreshBtn.setOnAction(e -> startLoginFlow());
 
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
-        footer.setOpaque(false);
-
-        refreshBtn = Theme.ModernButton.secondary("刷新二维码");
-        refreshBtn.addActionListener(e -> startLoginFlow());
-        Theme.ModernButton cancelBtn = Theme.ModernButton.ghost("取消");
-        cancelBtn.addActionListener(e -> {
-            cancelled.set(true);
-            dispose();
+        Button cancelBtn = Theme.ghostButton(I18n.t("common.cancel"));
+        cancelBtn.setOnAction(e -> {
+            cancelAndStopWorker();
+            stage.close();
         });
 
-        footer.add(refreshBtn);
-        footer.add(cancelBtn);
-        root.add(footer, BorderLayout.SOUTH);
+        footer.getChildren().addAll(refreshBtn, cancelBtn);
+        root.getChildren().addAll(title, qrFrame, statusLabel, footer);
 
-        setContentPane(root);
-        pack();
-        setLocationRelativeTo(owner);
+        Scene scene = new Scene(root, 324, 396);
+        Theme.applyStylesheet(scene);
+        stage.setScene(scene);
 
-        addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(WindowEvent e) {
-                cancelled.set(true);
-                if (workerThread != null) {
-                    workerThread.interrupt();
-                }
-            }
-        });
-
+        stage.setOnCloseRequest(e -> cancelAndStopWorker());
         startLoginFlow();
+    }
+
+    public void showAndWait() {
+        stage.showAndWait();
     }
 
     public boolean isLoginSucceeded() {
         return loginSucceeded;
     }
 
-    private void startLoginFlow() {
+    private void cancelAndStopWorker() {
         cancelled.set(true);
         if (workerThread != null) {
             workerThread.interrupt();
         }
+    }
+
+    private void startLoginFlow() {
+        cancelAndStopWorker();
         cancelled.set(false);
-        refreshBtn.setEnabled(false);
-        qrImageLabel.setIcon(null);
-        qrImageLabel.setText("正在生成二维码...");
-        statusLabel.setForeground(Theme.TEXT_SECONDARY);
-        statusLabel.setText("正在连接 Bilibili 登录服务...");
+        refreshBtn.setDisable(true);
+        qrImageView.setImage(null);
+        qrPlaceholderLabel.setVisible(true);
+        statusLabel.setTextFill(Theme.TEXT_SECONDARY);
+        statusLabel.setText(I18n.t("bili_qr.connecting"));
 
         workerThread = new Thread(() -> {
             try {
                 service.loginBilibiliForGui(new BilibiliQrLogin.GuiQrCallback() {
                     @Override
                     public void onQrReady(BufferedImage qrImage, String loginUrl) {
-                        Image scaled = qrImage.getScaledInstance(220, 220, Image.SCALE_SMOOTH);
-                        SwingUtilities.invokeLater(() -> {
-                            qrImageLabel.setText(null);
-                            qrImageLabel.setIcon(new ImageIcon(scaled));
-                            refreshBtn.setEnabled(true);
+                        Image fxImg = Theme.toFxImage(qrImage);
+                        Platform.runLater(() -> {
+                            qrPlaceholderLabel.setVisible(false);
+                            qrImageView.setImage(fxImg);
+                            refreshBtn.setDisable(false);
                         });
                     }
 
                     @Override
                     public void onStatusChange(String statusMessage) {
-                        SwingUtilities.invokeLater(() -> {
-                            statusLabel.setForeground(Theme.PILL_BLUE_FG);
+                        Platform.runLater(() -> {
+                            statusLabel.setTextFill(Theme.PILL_BLUE_FG);
                             statusLabel.setText(statusMessage);
                         });
                     }
@@ -150,13 +153,13 @@ public final class BilibiliQrDialog extends JDialog {
                     }
                 });
                 loginSucceeded = true;
-                SwingUtilities.invokeLater(this::dispose);
+                Platform.runLater(stage::close);
             } catch (Exception ex) {
                 if (!cancelled.get()) {
-                    SwingUtilities.invokeLater(() -> {
-                        statusLabel.setForeground(Theme.PILL_RED_FG);
-                        statusLabel.setText(ex.getMessage() != null ? ex.getMessage() : "扫码登录失败");
-                        refreshBtn.setEnabled(true);
+                    Platform.runLater(() -> {
+                        statusLabel.setTextFill(Theme.PILL_RED_FG);
+                        statusLabel.setText(ex.getMessage() != null ? ex.getMessage() : I18n.t("bili_qr.fail"));
+                        refreshBtn.setDisable(false);
                     });
                 }
             }

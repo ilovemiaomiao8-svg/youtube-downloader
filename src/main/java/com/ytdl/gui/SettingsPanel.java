@@ -8,419 +8,362 @@ import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.dsm.SynologyApiException;
 import com.ytdl.nas.security.NasTlsException;
+import javafx.animation.PauseTransition;
+import javafx.application.Platform;
+import javafx.collections.FXCollections;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.SpinnerValueFactory;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
+import javafx.stage.FileChooser;
+import javafx.stage.Window;
+import javafx.util.Duration;
 
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
-import javax.swing.JFileChooser;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JPasswordField;
-import javax.swing.JScrollPane;
-import javax.swing.JSpinner;
-import javax.swing.JTextArea;
-import javax.swing.SpinnerNumberModel;
-import javax.swing.SwingWorker;
-import javax.swing.Timer;
-import java.awt.BorderLayout;
-import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
 import java.io.File;
 
 /**
- * Clean inline settings page embedded inside the main Antigravity-style workspace.
+ * Clean bilingual inline JavaFX + AtlantaFX settings page embedded inside YTDL Studio.
  */
-public final class SettingsPanel extends JPanel {
+public final class SettingsPanel extends VBox {
 
-    private final JFrame owner;
     private final GuiConfig config;
     private final DownloadTaskManager taskManager;
     private final Runnable onSavedCallback;
+    private final Runnable onLanguageChanged;
 
-    private final Theme.PlaceholderTextField outputDirField;
-    private final JSpinner threadsSpinner;
-    private final JSpinner concurrentSpinner;
-    private final JComboBox<String> proxyModeCombo;
-    private final Theme.PlaceholderTextField proxyUrlField;
-    private final Theme.PlaceholderTextField cookiesField;
-    private final Theme.PlaceholderTextField ffmpegField;
-    private final JCheckBox overwriteCheck;
-    private final JLabel biliStatusLabel;
-    private final JLabel savedToastLabel;
+    private final ComboBox<String> languageCombo;
+    private final TextField outputDirField;
+    private final Spinner<Integer> threadsSpinner;
+    private final Spinner<Integer> concurrentSpinner;
+    private final ComboBox<String> proxyModeCombo;
+    private final TextField proxyUrlField;
+    private final TextField cookiesField;
+    private final TextField ffmpegField;
+    private final CheckBox overwriteCheck;
+    private final Label biliStatusLabel;
+    private final Label savedToastLabel;
 
-    // Direct HTTP download controls
-    private final Theme.PlaceholderTextField directRateLimitField;
-    private final JCheckBox blockPrivateNetCheck;
+    // Direct HTTP
+    private final TextField directRateLimitField;
+    private final CheckBox blockPrivateNetCheck;
 
-    // BitTorrent & Disk Protection controls
-    private final JSpinner btPortSpinner;
-    private final JCheckBox btDhtCheck;
-    private final JCheckBox btLsdCheck;
-    private final JSpinner btMaxDownSpinner;
-    private final JSpinner btMaxUpSpinner;
-    private final JSpinner btUploadSlotsSpinner;
-    private final JSpinner btMaxConnsSpinner;
-    private final JSpinner btDiskQueueMbSpinner;
-    private final JSpinner btDiskThreadsSpinner;
-    private final JCheckBox btSparseCheck;
-    private final JCheckBox btOsCacheCheck;
-    private final JCheckBox btSeedCheck;
-    private final JSpinner btSeedRatioSpinner;
-    private final Theme.PlaceholderTextField btProxyField;
-    private final JCheckBox btDefaultTrackersCheck;
-    private final JTextArea btExtraTrackersArea;
+    // BitTorrent
+    private final Spinner<Integer> btPortSpinner;
+    private final CheckBox btDhtCheck;
+    private final CheckBox btLsdCheck;
+    private final Spinner<Integer> btMaxDownSpinner;
+    private final Spinner<Integer> btMaxUpSpinner;
+    private final Spinner<Integer> btUploadSlotsSpinner;
+    private final Spinner<Integer> btMaxConnsSpinner;
+    private final Spinner<Integer> btDiskQueueMbSpinner;
+    private final Spinner<Integer> btDiskThreadsSpinner;
+    private final CheckBox btSparseCheck;
+    private final CheckBox btOsCacheCheck;
+    private final CheckBox btSeedCheck;
+    private final Spinner<Double> btSeedRatioSpinner;
+    private final TextField btProxyField;
+    private final CheckBox btDefaultTrackersCheck;
+    private final TextArea btExtraTrackersArea;
 
-    // Synology NAS controls
-    private final JCheckBox nasEnabledCheck;
-    private final JComboBox<String> nasProtocolCombo;
-    private final Theme.PlaceholderTextField nasHostField;
-    private final JSpinner nasPortSpinner;
-    private final JCheckBox nasHttpsCheck;
-    private final Theme.PlaceholderTextField nasUserField;
-    private final JPasswordField nasPasswordField;
-    private final JLabel nasPasswordHintLabel;
-    private final JLabel nasCertStatusLabel;
-    private final JLabel nasTestResultLabel;
-    private final Theme.ModernButton nasTestBtn;
-    private final Theme.PlaceholderTextField nasDefaultRemoteDirField;
-    private final JCheckBox nasAutoUploadCheck;
-    private final JCheckBox nasDeleteLocalCheck;
-    private final JComboBox<String> nasConflictCombo;
-    private final JComboBox<String> nasStagingModeCombo;
-    private final Theme.PlaceholderTextField nasStagingDirField;
-    private final JCheckBox nasEncrypted143Check;
+    // Synology NAS
+    private final CheckBox nasEnabledCheck;
+    private final ComboBox<String> nasProtocolCombo;
+    private final TextField nasHostField;
+    private final Spinner<Integer> nasPortSpinner;
+    private final CheckBox nasHttpsCheck;
+    private final TextField nasUserField;
+    private final PasswordField nasPasswordField;
+    private final Label nasPasswordHintLabel;
+    private final Label nasCertStatusLabel;
+    private final Label nasTestResultLabel;
+    private final Button nasTestBtn;
+    private final TextField nasDefaultRemoteDirField;
+    private final CheckBox nasAutoUploadCheck;
+    private final CheckBox nasDeleteLocalCheck;
+    private final ComboBox<String> nasConflictCombo;
+    private final ComboBox<String> nasStagingModeCombo;
+    private final TextField nasStagingDirField;
+    private final CheckBox nasEncrypted143Check;
     private boolean nasClearSavedSecret = false;
     private String nasPendingTrustedCertSha256 = "";
 
-    public SettingsPanel(JFrame owner,
-                         GuiConfig config,
+    public SettingsPanel(GuiConfig config,
                          DownloadTaskManager taskManager,
-                         Runnable onSavedCallback) {
-        this.owner = owner;
+                         Runnable onSavedCallback,
+                         Runnable onLanguageChanged) {
+        super(16);
         this.config = config;
         this.taskManager = taskManager;
         this.onSavedCallback = onSavedCallback;
+        this.onLanguageChanged = onLanguageChanged;
 
-        setLayout(new BorderLayout(0, 16));
-        setBackground(Theme.BG_CANVAS);
-        setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
+        getStyleClass().add("app-canvas");
+        setPadding(new Insets(22, 28, 20, 28));
 
         // Header
-        JPanel header = new JPanel(new BorderLayout());
-        header.setOpaque(false);
+        HBox header = new HBox(12);
+        header.setAlignment(Pos.CENTER_LEFT);
 
-        JPanel titleStack = new JPanel();
-        titleStack.setLayout(new BoxLayout(titleStack, BoxLayout.Y_AXIS));
-        titleStack.setOpaque(false);
-        JLabel title = new JLabel("偏好设置");
-        title.setFont(Theme.FONT_HERO);
-        title.setForeground(Theme.TEXT_PRIMARY);
-        JLabel subtitle = new JLabel("配置下载性能、保存路径、网络代理及平台登录状态");
-        subtitle.setFont(Theme.FONT_SMALL);
-        subtitle.setForeground(Theme.TEXT_MUTED);
-        titleStack.add(title);
-        titleStack.add(Box.createVerticalStrut(4));
-        titleStack.add(subtitle);
+        VBox titleStack = new VBox(4);
+        Label title = new Label(I18n.t("settings.heading"));
+        title.getStyleClass().add("page-hero");
+        Label subtitle = new Label(I18n.t("settings.subtitle"));
+        subtitle.getStyleClass().add("page-subtitle");
+        titleStack.getChildren().addAll(title, subtitle);
 
-        JPanel headerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        headerRight.setOpaque(false);
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        savedToastLabel = new JLabel("✓ 已保存");
-        savedToastLabel.setFont(Theme.FONT_SMALL_BOLD);
-        savedToastLabel.setForeground(Theme.PILL_GREEN_FG);
+        savedToastLabel = new Label(I18n.t("settings.saved"));
+        savedToastLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 12.5px;");
+        savedToastLabel.setTextFill(Theme.PILL_GREEN_FG);
         savedToastLabel.setVisible(false);
 
-        Theme.ModernButton saveBtn = Theme.ModernButton.primary("保存设置");
-        saveBtn.addActionListener(e -> onSave());
+        Button saveBtn = Theme.primaryButton(I18n.t("settings.save_btn"));
+        saveBtn.setOnAction(e -> onSave());
 
-        headerRight.add(savedToastLabel);
-        headerRight.add(saveBtn);
+        header.getChildren().addAll(titleStack, spacer, savedToastLabel, saveBtn);
 
-        header.add(titleStack, BorderLayout.WEST);
-        header.add(headerRight, BorderLayout.EAST);
-        add(header, BorderLayout.NORTH);
+        VBox content = new VBox(14);
+        content.setPadding(new Insets(0, 6, 12, 0));
 
-        // Scrollable settings cards
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBackground(Theme.BG_CANVAS);
-
-        // --- Card 1: Storage & Performance ---
-        Theme.RoundedCardPanel perfCard = createSectionCard("存储与下载性能");
-        JPanel perfForm = createGridPanel();
-        GridBagConstraints gbc = createGbc();
+        // --- Card 1: Storage, Language & Performance ---
+        GridPane perfGrid = createFormGrid();
         int r = 0;
 
-        outputDirField = Theme.createDarkTextField("默认视频保存目录");
+        languageCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.lang.auto"),
+                I18n.t("settings.lang.zh"),
+                I18n.t("settings.lang.en")
+        ));
+        languageCombo.getStyleClass().add("dark-combo");
+        languageCombo.setPrefWidth(240);
+        selectLanguageMode(config.getLanguageMode());
+        addRow(perfGrid, r++, I18n.t("settings.lang.label"), languageCombo);
+
+        outputDirField = Theme.createDarkTextField(I18n.t("settings.dir.placeholder"));
         outputDirField.setText(config.getOutputDir());
-        Theme.ModernButton browseDirBtn = Theme.ModernButton.secondary("浏览...");
-        browseDirBtn.addActionListener(e -> chooseDirectory(outputDirField));
-        addRow(perfForm, gbc, r++, "默认下载目录", wrapWithButton(outputDirField, browseDirBtn));
+        Button browseDirBtn = Theme.secondaryButton(I18n.t("common.browse"));
+        browseDirBtn.setOnAction(e -> chooseDirectory(outputDirField));
+        addRow(perfGrid, r++, I18n.t("settings.dir.label"), withTrailingBtn(outputDirField, browseDirBtn));
 
-        threadsSpinner = createDarkSpinner(config.getThreads(), 1, 16);
-        concurrentSpinner = createDarkSpinner(config.getMaxConcurrentTasks(), 1, 4);
-        JPanel spinRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
-        spinRow.setOpaque(false);
-        spinRow.add(mutedLabel("单任务分片线程 (1-16):"));
-        spinRow.add(threadsSpinner);
-        spinRow.add(Box.createHorizontalStrut(8));
-        spinRow.add(mutedLabel("同时下载任务数 (1-4):"));
-        spinRow.add(concurrentSpinner);
-        addRow(perfForm, gbc, r++, "并发性能参数", spinRow);
+        threadsSpinner = createIntSpinner(1, 16, config.getThreads(), 78);
+        concurrentSpinner = createIntSpinner(1, 4, config.getMaxConcurrentTasks(), 78);
+        FlowPane spinRow = createInlineFlow();
+        spinRow.getChildren().addAll(
+                mutedLabel(I18n.t("settings.perf.threads")), threadsSpinner,
+                mutedLabel(I18n.t("settings.perf.concurrent")), concurrentSpinner);
+        addRow(perfGrid, r++, I18n.t("settings.perf.label"), spinRow);
 
-        overwriteCheck = new JCheckBox("目标文件已存在时直接覆盖（取消勾选则自动编号，如 Title (1).mp4）");
-        overwriteCheck.setOpaque(false);
-        overwriteCheck.setForeground(Theme.TEXT_SECONDARY);
-        overwriteCheck.setFont(Theme.FONT_SMALL);
-        overwriteCheck.setFocusPainted(false);
+        overwriteCheck = new CheckBox(I18n.t("settings.conflict.overwrite"));
         overwriteCheck.setSelected(config.isOverwrite());
-        addRow(perfForm, gbc, r++, "文件冲突策略", overwriteCheck);
+        addRow(perfGrid, r++, I18n.t("settings.conflict.label"), overwriteCheck);
 
-        perfCard.add(perfForm, BorderLayout.CENTER);
-        content.add(perfCard);
-        content.add(Box.createVerticalStrut(14));
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.perf"), perfGrid));
 
         // --- Card 2: Network & Tools ---
-        Theme.RoundedCardPanel netCard = createSectionCard("网络代理与外部工具");
-        JPanel netForm = createGridPanel();
-        gbc = createGbc();
+        GridPane netGrid = createFormGrid();
         r = 0;
 
-        proxyModeCombo = new JComboBox<String>(new String[]{
-                "自动检测（环境变量 / Windows 系统代理）",
-                "手动指定代理地址",
-                "直连（禁用代理）"
-        });
-        Theme.styleDarkComboBox(proxyModeCombo);
-        proxyModeCombo.setPreferredSize(new Dimension(340, 34));
-        if (config.getProxyMode() == GuiConfig.ProxyMode.MANUAL) {
-            proxyModeCombo.setSelectedIndex(1);
-        } else if (config.getProxyMode() == GuiConfig.ProxyMode.DIRECT) {
-            proxyModeCombo.setSelectedIndex(2);
-        } else {
-            proxyModeCombo.setSelectedIndex(0);
-        }
-        addRow(netForm, gbc, r++, "网络代理模式", proxyModeCombo);
+        proxyModeCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.proxy.auto"),
+                I18n.t("settings.proxy.manual"),
+                I18n.t("settings.proxy.direct")
+        ));
+        proxyModeCombo.getStyleClass().add("dark-combo");
+        proxyModeCombo.setPrefWidth(340);
+        selectProxyMode(config.getProxyMode());
+        addRow(netGrid, r++, I18n.t("settings.proxy.mode_label"), proxyModeCombo);
 
-        proxyUrlField = Theme.createDarkTextField("例如 http://127.0.0.1:12450 或 socks5://127.0.0.1:7897");
+        proxyUrlField = Theme.createDarkTextField(I18n.t("settings.proxy.url_placeholder"));
         proxyUrlField.setText(config.getManualProxyUrl());
-        proxyUrlField.setEnabled(proxyModeCombo.getSelectedIndex() == 1);
-        proxyModeCombo.addActionListener(e -> proxyUrlField.setEnabled(proxyModeCombo.getSelectedIndex() == 1));
-        addRow(netForm, gbc, r++, "手动代理地址", proxyUrlField);
+        proxyUrlField.setDisable(proxyModeCombo.getSelectionModel().getSelectedIndex() != 1);
+        proxyModeCombo.setOnAction(e -> proxyUrlField.setDisable(proxyModeCombo.getSelectionModel().getSelectedIndex() != 1));
+        addRow(netGrid, r++, I18n.t("settings.proxy.url_label"), proxyUrlField);
 
-        cookiesField = Theme.createDarkTextField("可选：Netscape cookies.txt 路径（用于受限视频）");
+        cookiesField = Theme.createDarkTextField(I18n.t("settings.cookies.placeholder"));
         cookiesField.setText(config.getCookiesPath());
-        Theme.ModernButton browseCookiesBtn = Theme.ModernButton.secondary("选择...");
-        browseCookiesBtn.addActionListener(e -> chooseFile(cookiesField, "选择 cookies.txt"));
-        addRow(netForm, gbc, r++, "Cookies 文件", wrapWithButton(cookiesField, browseCookiesBtn));
+        Button browseCookiesBtn = Theme.secondaryButton(I18n.t("common.select"));
+        browseCookiesBtn.setOnAction(e -> chooseFile(cookiesField, I18n.t("settings.cookies.choose")));
+        addRow(netGrid, r++, I18n.t("settings.cookies.label"), withTrailingBtn(cookiesField, browseCookiesBtn));
 
-        ffmpegField = Theme.createDarkTextField("可选：留空则自动检测 PATH，未安装也可纯 Java 合并 1080p");
+        ffmpegField = Theme.createDarkTextField(I18n.t("settings.ffmpeg.placeholder"));
         ffmpegField.setText(config.getFfmpegPath());
-        Theme.ModernButton browseFfmpegBtn = Theme.ModernButton.secondary("选择...");
-        browseFfmpegBtn.addActionListener(e -> chooseFile(ffmpegField, "选择 ffmpeg 可执行文件"));
-        addRow(netForm, gbc, r++, "FFmpeg 路径", wrapWithButton(ffmpegField, browseFfmpegBtn));
+        Button browseFfmpegBtn = Theme.secondaryButton(I18n.t("common.select"));
+        browseFfmpegBtn.setOnAction(e -> chooseFile(ffmpegField, I18n.t("settings.ffmpeg.choose")));
+        addRow(netGrid, r++, I18n.t("settings.ffmpeg.label"), withTrailingBtn(ffmpegField, browseFfmpegBtn));
 
-        netCard.add(netForm, BorderLayout.CENTER);
-        content.add(netCard);
-        content.add(Box.createVerticalStrut(14));
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.net"), netGrid));
 
-        // --- Card 2.2: Direct HTTP/HTTPS File Download ---
-        Theme.RoundedCardPanel directCard = createSectionCard("普通直链下载 (HTTP / HTTPS)");
-        JPanel directForm = createGridPanel();
-        gbc = createGbc();
+        // --- Card 3: Direct HTTP/HTTPS ---
+        GridPane directGrid = createFormGrid();
         r = 0;
 
-        directRateLimitField = Theme.createDarkTextField("0 或留空表示不限速，例如 5M、512K、2MB/s");
+        directRateLimitField = Theme.createDarkTextField(I18n.t("settings.direct.rate_placeholder"));
         directRateLimitField.setText(formatRateLimitForField(config.getDirectMaxDownBytesPerSec()));
-        addRow(directForm, gbc, r++, "直链全局限速", directRateLimitField);
+        addRow(directGrid, r++, I18n.t("settings.direct.rate_label"), directRateLimitField);
 
-        blockPrivateNetCheck = createDarkCheck(
-                "禁止直链访问局域网与本机地址（127.0.0.1 / 10.x / 192.168.x 等，SSRF 严格模式）",
-                config.isBlockPrivateNet());
-        addRow(directForm, gbc, r++, "SSRF 安全防护", blockPrivateNetCheck);
+        blockPrivateNetCheck = new CheckBox(I18n.t("settings.direct.ssrf_check"));
+        blockPrivateNetCheck.setSelected(config.isBlockPrivateNet());
+        addRow(directGrid, r++, I18n.t("settings.direct.ssrf_label"), blockPrivateNetCheck);
 
-        directCard.add(directForm, BorderLayout.CENTER);
-        content.add(directCard);
-        content.add(Box.createVerticalStrut(14));
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.direct"), directGrid));
 
-        // --- Card 2.5: BitTorrent, Upload Limits & Disk Protection ---
+        // --- Card 4: BitTorrent ---
         BtConfig btCfg = config.getBt();
-        Theme.RoundedCardPanel btCard = createSectionCard("BitTorrent 限速、磁盘保护与做种策略");
-        btCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 580));
-        JPanel btForm = createGridPanel();
-        gbc = createGbc();
+        GridPane btGrid = createFormGrid();
         r = 0;
 
-        btPortSpinner = createDarkSpinner(btCfg.getListenPort(), 0, 65535, 82);
-        btDhtCheck = createDarkCheck("启用 DHT 去中心化网络", btCfg.isEnableDht());
-        btLsdCheck = createDarkCheck("启用 LSD 局域网发现", btCfg.isEnableLsd());
-        JPanel btNetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        btNetRow.setOpaque(false);
-        btNetRow.add(mutedLabel("监听端口 (0=随机):"));
-        btNetRow.add(btPortSpinner);
-        btNetRow.add(btDhtCheck);
-        btNetRow.add(btLsdCheck);
-        addRow(btForm, gbc, r++, "BT 网络发现", btNetRow);
+        btPortSpinner = createIntSpinner(0, 65535, btCfg.getListenPort(), 92);
+        btDhtCheck = new CheckBox(I18n.t("settings.bt.dht"));
+        btDhtCheck.setSelected(btCfg.isEnableDht());
+        btLsdCheck = new CheckBox(I18n.t("settings.bt.lsd"));
+        btLsdCheck.setSelected(btCfg.isEnableLsd());
+        FlowPane btNetRow = createInlineFlow();
+        btNetRow.getChildren().addAll(mutedLabel(I18n.t("settings.bt.port")), btPortSpinner, btDhtCheck, btLsdCheck);
+        addRow(btGrid, r++, I18n.t("settings.bt.net_label"), btNetRow);
 
-        btMaxDownSpinner = createDarkSpinner(btCfg.getMaxDownloadRateKBps(), 0, 1048576, 92);
-        btMaxUpSpinner = createDarkSpinner(btCfg.getMaxUploadRateKBps(), 0, 1048576, 92);
-        JPanel btRateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        btRateRow.setOpaque(false);
-        btRateRow.add(mutedLabel("下载限速 KB/s (0=不限):"));
-        btRateRow.add(btMaxDownSpinner);
-        btRateRow.add(Box.createHorizontalStrut(6));
-        btRateRow.add(mutedLabel("上传限速 KB/s (默认 512 护网):"));
-        btRateRow.add(btMaxUpSpinner);
-        addRow(btForm, gbc, r++, "上下行速率上限", btRateRow);
+        btMaxDownSpinner = createIntSpinner(0, 1048576, btCfg.getMaxDownloadRateKBps(), 102);
+        btMaxUpSpinner = createIntSpinner(0, 1048576, btCfg.getMaxUploadRateKBps(), 102);
+        FlowPane btRateRow = createInlineFlow();
+        btRateRow.getChildren().addAll(
+                mutedLabel(I18n.t("settings.bt.max_down")), btMaxDownSpinner,
+                mutedLabel(I18n.t("settings.bt.max_up")), btMaxUpSpinner);
+        addRow(btGrid, r++, I18n.t("settings.bt.rate_label"), btRateRow);
 
-        btUploadSlotsSpinner = createDarkSpinner(btCfg.getMaxUploadSlots(), 1, 32, 64);
-        btMaxConnsSpinner = createDarkSpinner(btCfg.getMaxConnections(), 10, 500, 72);
-        btDiskQueueMbSpinner = createDarkSpinner(btCfg.getMaxQueuedDiskBytesMB(), 4, 256, 68);
-        btDiskThreadsSpinner = createDarkSpinner(btCfg.getDiskIoThreads(), 1, 8, 56);
-        JPanel btGuardRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        btGuardRow.setOpaque(false);
-        btGuardRow.add(mutedLabel("上传槽位:"));
-        btGuardRow.add(btUploadSlotsSpinner);
-        btGuardRow.add(mutedLabel("最大连接:"));
-        btGuardRow.add(btMaxConnsSpinner);
-        btGuardRow.add(mutedLabel("写队列(MB):"));
-        btGuardRow.add(btDiskQueueMbSpinner);
-        btGuardRow.add(mutedLabel("IO线程:"));
-        btGuardRow.add(btDiskThreadsSpinner);
-        addRow(btForm, gbc, r++, "上传与护盘参数", btGuardRow);
+        btUploadSlotsSpinner = createIntSpinner(1, 32, btCfg.getMaxUploadSlots(), 76);
+        btMaxConnsSpinner = createIntSpinner(10, 500, btCfg.getMaxConnections(), 84);
+        btDiskQueueMbSpinner = createIntSpinner(4, 256, btCfg.getMaxQueuedDiskBytesMB(), 80);
+        btDiskThreadsSpinner = createIntSpinner(1, 8, btCfg.getDiskIoThreads(), 72);
+        FlowPane btGuardRow = createInlineFlow();
+        btGuardRow.getChildren().addAll(
+                mutedLabel(I18n.t("settings.bt.slots")), btUploadSlotsSpinner,
+                mutedLabel(I18n.t("settings.bt.conns")), btMaxConnsSpinner,
+                mutedLabel(I18n.t("settings.bt.queue")), btDiskQueueMbSpinner,
+                mutedLabel(I18n.t("settings.bt.io")), btDiskThreadsSpinner);
+        addRow(btGrid, r++, I18n.t("settings.bt.guard_label"), btGuardRow);
 
-        btSparseCheck = createDarkCheck("稀疏文件分配（避免新建大文件瞬时爆盘）", btCfg.isSparseAllocation());
-        btOsCacheCheck = createDarkCheck("启用 OS 缓存读写合并（减少小块随机写，保护 SSD）", btCfg.isEnableOsCache());
-        JPanel btDiskFlagsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        btDiskFlagsRow.setOpaque(false);
-        btDiskFlagsRow.add(btSparseCheck);
-        btDiskFlagsRow.add(btOsCacheCheck);
-        addRow(btForm, gbc, r++, "磁盘保护策略", btDiskFlagsRow);
+        btSparseCheck = new CheckBox(I18n.t("settings.bt.sparse"));
+        btSparseCheck.setSelected(btCfg.isSparseAllocation());
+        btOsCacheCheck = new CheckBox(I18n.t("settings.bt.os_cache"));
+        btOsCacheCheck.setSelected(btCfg.isEnableOsCache());
+        FlowPane btDiskFlagsRow = createInlineFlow();
+        btDiskFlagsRow.getChildren().addAll(btSparseCheck, btOsCacheCheck);
+        addRow(btGrid, r++, I18n.t("settings.bt.disk_label"), btDiskFlagsRow);
 
-        btSeedCheck = createDarkCheck("下载满 100% 后继续限速做种", btCfg.isSeedAfterComplete());
-        btSeedRatioSpinner = new JSpinner(new SpinnerNumberModel(btCfg.getSeedRatioLimit(), 0.0, 20.0, 0.1));
-        styleDarkSpinner(btSeedRatioSpinner, 72);
-        btSeedRatioSpinner.setEnabled(btCfg.isSeedAfterComplete());
-        btSeedCheck.addActionListener(e -> btSeedRatioSpinner.setEnabled(btSeedCheck.isSelected()));
-        JPanel btSeedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        btSeedRow.setOpaque(false);
-        btSeedRow.add(btSeedCheck);
-        btSeedRow.add(mutedLabel("分享率上限 (0=手动停):"));
-        btSeedRow.add(btSeedRatioSpinner);
-        addRow(btForm, gbc, r++, "完成后做种", btSeedRow);
+        btSeedCheck = new CheckBox(I18n.t("settings.bt.seed_check"));
+        btSeedCheck.setSelected(btCfg.isSeedAfterComplete());
+        btSeedRatioSpinner = new Spinner<>(new SpinnerValueFactory.DoubleSpinnerValueFactory(0.0, 20.0, btCfg.getSeedRatioLimit(), 0.1));
+        btSeedRatioSpinner.setEditable(true);
+        btSeedRatioSpinner.setPrefWidth(84);
+        btSeedRatioSpinner.setDisable(!btCfg.isSeedAfterComplete());
+        btSeedCheck.setOnAction(e -> btSeedRatioSpinner.setDisable(!btSeedCheck.isSelected()));
+        FlowPane btSeedRow = createInlineFlow();
+        btSeedRow.getChildren().addAll(btSeedCheck, mutedLabel(I18n.t("settings.bt.seed_ratio")), btSeedRatioSpinner);
+        addRow(btGrid, r++, I18n.t("settings.bt.seed_label"), btSeedRow);
 
-        btProxyField = Theme.createDarkTextField("留空默认直连（不走 YouTube 系统 HTTP 代理）；可选 socks5://127.0.0.1:7897");
+        btProxyField = Theme.createDarkTextField(I18n.t("settings.bt.proxy_placeholder"));
         btProxyField.setText(btCfg.getBtProxyUrl());
-        addRow(btForm, gbc, r++, "BT 专用代理", btProxyField);
+        addRow(btGrid, r++, I18n.t("settings.bt.proxy_label"), btProxyField);
 
-        btDefaultTrackersCheck = createDarkCheck("启用内置精选公共 Tracker（加速磁力元数据与节点发现）", btCfg.isUseDefaultTrackers());
-        addRow(btForm, gbc, r++, "公共 Tracker", btDefaultTrackersCheck);
+        btDefaultTrackersCheck = new CheckBox(I18n.t("settings.bt.trackers_check"));
+        btDefaultTrackersCheck.setSelected(btCfg.isUseDefaultTrackers());
+        addRow(btGrid, r++, I18n.t("settings.bt.trackers_label"), btDefaultTrackersCheck);
 
-        btExtraTrackersArea = new JTextArea(3, 36);
-        btExtraTrackersArea.setFont(Theme.FONT_MONO);
-        btExtraTrackersArea.setBackground(Theme.BG_INPUT);
-        btExtraTrackersArea.setForeground(Theme.TEXT_PRIMARY);
-        btExtraTrackersArea.setCaretColor(Theme.ACCENT_BLUE);
-        btExtraTrackersArea.setLineWrap(false);
-        btExtraTrackersArea.setText(btCfg.getExtraTrackers());
-        JScrollPane trackerScroll = new JScrollPane(btExtraTrackersArea);
-        Theme.styleDarkScrollPane(trackerScroll, Theme.BG_INPUT);
-        trackerScroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true));
-        trackerScroll.setPreferredSize(new Dimension(420, 68));
-        addRow(btForm, gbc, r++, "附加 Tracker", trackerScroll);
+        btExtraTrackersArea = new TextArea(btCfg.getExtraTrackers());
+        btExtraTrackersArea.setPrefRowCount(3);
+        btExtraTrackersArea.setMaxHeight(82);
+        btExtraTrackersArea.getStyleClass().add("mono-text");
+        btExtraTrackersArea.setStyle("-fx-control-inner-background: #0E131B; -fx-border-color: #293345; -fx-border-radius: 8px;");
+        addRow(btGrid, r++, I18n.t("settings.bt.extra_trackers"), btExtraTrackersArea);
 
-        btCard.add(btForm, BorderLayout.CENTER);
-        content.add(btCard);
-        content.add(Box.createVerticalStrut(14));
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.bt"), btGrid));
 
-        // --- Card 2.8: Synology NAS Connection & Storage ---
+        // --- Card 5: Synology NAS ---
         NasConfig nasCfg = config.getNas();
         nasPendingTrustedCertSha256 = nasCfg.getTrustedCertSha256();
-        Theme.RoundedCardPanel nasCard = createSectionCard("群晖 NAS 连接、自动上传与本地暂存");
-        nasCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 640));
-        JPanel nasForm = createGridPanel();
-        gbc = createGbc();
+        GridPane nasGrid = createFormGrid();
         r = 0;
 
-        nasEnabledCheck = createDarkCheck(
-                "启用群晖 NAS 集成（文件浏览器、高速拉取、自动上传与 Download Station 挂机）",
-                nasCfg.isEnabled());
-        addRow(nasForm, gbc, r++, "启用 NAS", nasEnabledCheck);
+        nasEnabledCheck = new CheckBox(I18n.t("settings.nas.enable_check"));
+        nasEnabledCheck.setSelected(nasCfg.isEnabled());
+        addRow(nasGrid, r++, I18n.t("settings.nas.enable_label"), nasEnabledCheck);
 
-        nasProtocolCombo = new JComboBox<String>(new String[]{
-                "DSM Web API（推荐 · 支持 2FA 与 Download Station 远程挂机）",
-                "WebDAV（通用 HTTPS/HTTP 文件协议）",
-                "仅 SMB/UNC 映射盘本地暂存"
-        });
-        Theme.styleDarkComboBox(nasProtocolCombo);
-        nasProtocolCombo.setPreferredSize(new Dimension(420, 34));
-        nasProtocolCombo.setSelectedIndex(protocolToIndex(nasCfg.getProtocol()));
-        addRow(nasForm, gbc, r++, "连接协议", nasProtocolCombo);
+        nasProtocolCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.nas.proto_dsm"),
+                I18n.t("settings.nas.proto_webdav"),
+                I18n.t("settings.nas.proto_smb")
+        ));
+        nasProtocolCombo.getStyleClass().add("dark-combo");
+        nasProtocolCombo.setPrefWidth(420);
+        nasProtocolCombo.getSelectionModel().select(protocolToIndex(nasCfg.getProtocol()));
+        addRow(nasGrid, r++, I18n.t("settings.nas.proto_label"), nasProtocolCombo);
 
-        nasHostField = Theme.createDarkTextField("群晖内网 IP 或域名，例如 192.168.1.100 或 nas.example.com");
+        nasHostField = Theme.createDarkTextField(I18n.t("settings.nas.host_placeholder"));
         nasHostField.setText(nasCfg.getHost());
+        HBox.setHgrow(nasHostField, Priority.ALWAYS);
+
         int initialPort = nasCfg.getProtocol() == NasConfig.NasProtocol.WEBDAV
                 ? nasCfg.getWebdavPort() : nasCfg.getPort();
-        nasPortSpinner = createDarkSpinner(initialPort, 1, 65535, 82);
-        nasHttpsCheck = createDarkCheck("HTTPS", nasCfg.isUseHttps());
-        JPanel nasAddrRow = new JPanel(new BorderLayout(8, 0));
-        nasAddrRow.setOpaque(false);
-        nasAddrRow.add(nasHostField, BorderLayout.CENTER);
-        JPanel portHttpsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        portHttpsPanel.setOpaque(false);
-        portHttpsPanel.add(mutedLabel("端口:"));
-        portHttpsPanel.add(nasPortSpinner);
-        portHttpsPanel.add(nasHttpsCheck);
-        nasAddrRow.add(portHttpsPanel, BorderLayout.EAST);
-        addRow(nasForm, gbc, r++, "服务器地址", nasAddrRow);
+        nasPortSpinner = createIntSpinner(1, 65535, initialPort, 92);
+        nasHttpsCheck = new CheckBox("HTTPS");
+        nasHttpsCheck.setSelected(nasCfg.isUseHttps());
+
+        HBox nasAddrRow = new HBox(8, nasHostField, mutedLabel(I18n.t("settings.nas.port")), nasPortSpinner, nasHttpsCheck);
+        nasAddrRow.setAlignment(Pos.CENTER_LEFT);
+        addRow(nasGrid, r++, I18n.t("settings.nas.addr_label"), nasAddrRow);
 
         Runnable syncDefaultNasPort = () -> {
-            int curPort = ((Number) nasPortSpinner.getValue()).intValue();
+            int curPort = getIntSpinnerValue(nasPortSpinner);
             boolean isDefaultPort = curPort == NasConfig.DEFAULT_DSM_HTTPS_PORT
                     || curPort == NasConfig.DEFAULT_DSM_HTTP_PORT
                     || curPort == NasConfig.DEFAULT_WEBDAV_HTTPS_PORT
                     || curPort == NasConfig.DEFAULT_WEBDAV_HTTP_PORT;
             if (isDefaultPort) {
-                boolean webdav = nasProtocolCombo.getSelectedIndex() == 1;
+                boolean webdav = nasProtocolCombo.getSelectionModel().getSelectedIndex() == 1;
                 boolean https = nasHttpsCheck.isSelected();
                 int nextPort = webdav
                         ? (https ? NasConfig.DEFAULT_WEBDAV_HTTPS_PORT : NasConfig.DEFAULT_WEBDAV_HTTP_PORT)
                         : (https ? NasConfig.DEFAULT_DSM_HTTPS_PORT : NasConfig.DEFAULT_DSM_HTTP_PORT);
-                nasPortSpinner.setValue(nextPort);
+                nasPortSpinner.getValueFactory().setValue(nextPort);
             }
         };
-        nasProtocolCombo.addActionListener(e -> syncDefaultNasPort.run());
-        nasHttpsCheck.addActionListener(e -> syncDefaultNasPort.run());
+        nasProtocolCombo.setOnAction(e -> syncDefaultNasPort.run());
+        nasHttpsCheck.setOnAction(e -> syncDefaultNasPort.run());
 
-        nasUserField = Theme.createDarkTextField("群晖 DSM 用户名");
+        nasUserField = Theme.createDarkTextField(I18n.t("settings.nas.user_placeholder"));
         nasUserField.setText(nasCfg.getUsername());
-        nasUserField.setPreferredSize(new Dimension(170, 34));
+        nasUserField.setPrefWidth(165);
 
-        nasPasswordField = new JPasswordField();
-        nasPasswordField.setFont(Theme.FONT_BODY);
-        nasPasswordField.setForeground(Theme.TEXT_PRIMARY);
-        nasPasswordField.setBackground(Theme.BG_INPUT);
-        nasPasswordField.setCaretColor(Theme.ACCENT_BLUE);
-        nasPasswordField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true),
-                BorderFactory.createEmptyBorder(7, 10, 7, 10)
-        ));
-        nasPasswordField.setPreferredSize(new Dimension(180, 34));
+        nasPasswordField = new PasswordField();
+        nasPasswordField.setPromptText(I18n.t("settings.nas.pwd_placeholder"));
+        nasPasswordField.getStyleClass().add("dark-field");
+        nasPasswordField.setPrefWidth(165);
 
-        nasPasswordHintLabel = new JLabel();
-        nasPasswordHintLabel.setFont(Theme.FONT_SMALL);
+        nasPasswordHintLabel = new Label();
+        nasPasswordHintLabel.setStyle("-fx-font-size: 12px;");
         refreshNasPasswordHint();
 
-        Theme.ModernButton clearCredsBtn = Theme.ModernButton.dangerGhost("清除凭据");
-        clearCredsBtn.addActionListener(e -> {
+        Button clearCredsBtn = Theme.dangerGhostButton(I18n.t("settings.nas.clear_creds"));
+        clearCredsBtn.getStyleClass().add("btn-sm");
+        clearCredsBtn.setOnAction(e -> {
             nasPasswordField.setText("");
             nasClearSavedSecret = true;
             config.getNas().setEncryptedSecret("");
@@ -430,116 +373,103 @@ public final class SettingsPanel extends JPanel {
             refreshNasPasswordHint();
         });
 
-        JPanel authRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        authRow.setOpaque(false);
-        authRow.add(nasUserField);
-        authRow.add(mutedLabel("密码:"));
-        authRow.add(nasPasswordField);
-        authRow.add(nasPasswordHintLabel);
-        authRow.add(clearCredsBtn);
-        addRow(nasForm, gbc, r++, "账号与凭据", authRow);
+        FlowPane authRow = createInlineFlow();
+        authRow.getChildren().addAll(nasUserField, mutedLabel(I18n.t("settings.nas.pwd_label")),
+                nasPasswordField, nasPasswordHintLabel, clearCredsBtn);
+        addRow(nasGrid, r++, I18n.t("settings.nas.auth_label"), authRow);
 
-        nasCertStatusLabel = new JLabel();
-        nasCertStatusLabel.setFont(Theme.FONT_SMALL);
+        nasTestBtn = Theme.secondaryButton(I18n.t("settings.nas.test_btn"));
+        nasTestBtn.setOnAction(e -> runNasConnectionTest(null));
+
+        nasCertStatusLabel = new Label();
+        nasCertStatusLabel.setStyle("-fx-font-size: 12px;");
         refreshNasCertLabel();
 
-        Theme.ModernButton clearPinBtn = Theme.ModernButton.ghost("清除证书指纹");
-        clearPinBtn.addActionListener(e -> {
+        Button clearPinBtn = Theme.ghostButton(I18n.t("settings.nas.clear_pin"));
+        clearPinBtn.getStyleClass().add("btn-sm");
+        clearPinBtn.setOnAction(e -> {
             nasPendingTrustedCertSha256 = "";
             config.getNas().setTrustedCertSha256("");
             refreshNasCertLabel();
         });
 
-        nasTestBtn = Theme.ModernButton.secondary("测试连接");
-        nasTestBtn.addActionListener(e -> runNasConnectionTest(null));
+        FlowPane certRow = createInlineFlow();
+        certRow.getChildren().addAll(nasTestBtn, nasCertStatusLabel, clearPinBtn);
+        addRow(nasGrid, r++, I18n.t("settings.nas.cert_label"), certRow);
 
-        nasTestResultLabel = new JLabel(" ");
-        nasTestResultLabel.setFont(Theme.FONT_SMALL);
-        nasTestResultLabel.setForeground(Theme.TEXT_MUTED);
+        nasTestResultLabel = new Label(" ");
+        nasTestResultLabel.setStyle("-fx-font-size: 12px;");
+        nasTestResultLabel.setTextFill(Theme.TEXT_MUTED);
+        nasTestResultLabel.setWrapText(true);
+        addRow(nasGrid, r++, I18n.t("settings.nas.test_result_label"), nasTestResultLabel);
 
-        JPanel certRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        certRow.setOpaque(false);
-        certRow.add(nasTestBtn);
-        certRow.add(nasCertStatusLabel);
-        certRow.add(clearPinBtn);
-        addRow(nasForm, gbc, r++, "连通与证书", certRow);
-        addRow(nasForm, gbc, r++, "检测结果", nasTestResultLabel);
-
-        nasDefaultRemoteDirField = Theme.createDarkTextField("例如 /downloads 或 /video");
+        nasDefaultRemoteDirField = Theme.createDarkTextField(I18n.t("settings.nas.remote_dir_placeholder"));
         nasDefaultRemoteDirField.setText(nasCfg.getDefaultRemoteDir());
-        Theme.ModernButton browseNasDirBtn = Theme.ModernButton.secondary("浏览 NAS...");
-        browseNasDirBtn.addActionListener(e -> openNasRemoteFolderPicker());
-        addRow(nasForm, gbc, r++, "默认远端目录", wrapWithButton(nasDefaultRemoteDirField, browseNasDirBtn));
+        Button browseNasDirBtn = Theme.secondaryButton(I18n.t("settings.nas.browse_nas"));
+        browseNasDirBtn.setOnAction(e -> openNasRemoteFolderPicker());
+        addRow(nasGrid, r++, I18n.t("settings.nas.remote_dir_label"), withTrailingBtn(nasDefaultRemoteDirField, browseNasDirBtn));
 
-        nasAutoUploadCheck = createDarkCheck("视频 / 直链 / BT 下载完成后自动上传到群晖 NAS", nasCfg.isAutoUploadAfterDownload());
-        nasDeleteLocalCheck = createDarkCheck("上传验证成功后自动删除本地副本", nasCfg.isDeleteLocalAfterUpload());
-        nasDeleteLocalCheck.setEnabled(nasCfg.isAutoUploadAfterDownload());
-        nasAutoUploadCheck.addActionListener(e -> nasDeleteLocalCheck.setEnabled(nasAutoUploadCheck.isSelected()));
-        JPanel autoUploadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        autoUploadRow.setOpaque(false);
-        autoUploadRow.add(nasAutoUploadCheck);
-        autoUploadRow.add(nasDeleteLocalCheck);
-        addRow(nasForm, gbc, r++, "完成后自动上传", autoUploadRow);
+        nasAutoUploadCheck = new CheckBox(I18n.t("settings.nas.auto_upload_check"));
+        nasAutoUploadCheck.setSelected(nasCfg.isAutoUploadAfterDownload());
+        nasDeleteLocalCheck = new CheckBox(I18n.t("settings.nas.delete_local_check"));
+        nasDeleteLocalCheck.setSelected(nasCfg.isDeleteLocalAfterUpload());
+        nasDeleteLocalCheck.setDisable(!nasCfg.isAutoUploadAfterDownload());
+        nasAutoUploadCheck.setOnAction(e -> nasDeleteLocalCheck.setDisable(!nasAutoUploadCheck.isSelected()));
+        FlowPane autoUploadRow = createInlineFlow();
+        autoUploadRow.getChildren().addAll(nasAutoUploadCheck, nasDeleteLocalCheck);
+        addRow(nasGrid, r++, I18n.t("settings.nas.auto_upload_label"), autoUploadRow);
 
-        nasConflictCombo = new JComboBox<String>(new String[]{
-                "自动重命名（保留旧文件）",
-                "覆盖同名远端文件",
-                "跳过已存在的同名文件"
-        });
-        Theme.styleDarkComboBox(nasConflictCombo);
-        nasConflictCombo.setPreferredSize(new Dimension(220, 32));
-        nasConflictCombo.setSelectedIndex(conflictToIndex(nasCfg.getConflictPolicy()));
+        nasConflictCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.nas.conflict_rename"),
+                I18n.t("settings.nas.conflict_overwrite"),
+                I18n.t("settings.nas.conflict_skip")
+        ));
+        nasConflictCombo.getStyleClass().add("dark-combo");
+        nasConflictCombo.setPrefWidth(215);
+        nasConflictCombo.getSelectionModel().select(conflictToIndex(nasCfg.getConflictPolicy()));
 
-        nasStagingModeCombo = new JComboBox<String>(new String[]{
-                "自动检测 UNC/映射盘（推荐）",
-                "始终先本地暂存再写入",
-                "禁用本地暂存"
-        });
-        Theme.styleDarkComboBox(nasStagingModeCombo);
-        nasStagingModeCombo.setPreferredSize(new Dimension(220, 32));
-        nasStagingModeCombo.setSelectedIndex(stagingToIndex(nasCfg.getStagingMode()));
+        nasStagingModeCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("settings.nas.staging_auto"),
+                I18n.t("settings.nas.staging_always"),
+                I18n.t("settings.nas.staging_disabled")
+        ));
+        nasStagingModeCombo.getStyleClass().add("dark-combo");
+        nasStagingModeCombo.setPrefWidth(235);
+        nasStagingModeCombo.getSelectionModel().select(stagingToIndex(nasCfg.getStagingMode()));
 
-        JPanel nasPolicyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        nasPolicyRow.setOpaque(false);
-        nasPolicyRow.add(mutedLabel("远端冲突:"));
-        nasPolicyRow.add(nasConflictCombo);
-        nasPolicyRow.add(mutedLabel("SMB 暂存:"));
-        nasPolicyRow.add(nasStagingModeCombo);
-        addRow(nasForm, gbc, r++, "策略与暂存", nasPolicyRow);
+        FlowPane nasPolicyRow = createInlineFlow();
+        nasPolicyRow.getChildren().addAll(
+                mutedLabel(I18n.t("settings.nas.conflict_prefix")), nasConflictCombo,
+                mutedLabel(I18n.t("settings.nas.staging_prefix")), nasStagingModeCombo);
+        addRow(nasGrid, r++, I18n.t("settings.nas.policy_label"), nasPolicyRow);
 
-        nasStagingDirField = Theme.createDarkTextField("留空默认 ~/.ytdl/staging（绝不使用系统临时目录 %TEMP%）");
+        nasStagingDirField = Theme.createDarkTextField(I18n.t("settings.nas.staging_dir_placeholder"));
         nasStagingDirField.setText(nasCfg.getLocalStagingDir());
-        Theme.ModernButton browseStagingBtn = Theme.ModernButton.secondary("浏览...");
-        browseStagingBtn.addActionListener(e -> chooseDirectory(nasStagingDirField));
-        addRow(nasForm, gbc, r++, "本地暂存目录", wrapWithButton(nasStagingDirField, browseStagingBtn));
+        Button browseStagingBtn = Theme.secondaryButton(I18n.t("common.browse"));
+        browseStagingBtn.setOnAction(e -> chooseDirectory(nasStagingDirField));
+        addRow(nasGrid, r++, I18n.t("settings.nas.staging_dir_label"), withTrailingBtn(nasStagingDirField, browseStagingBtn));
 
-        nasEncrypted143Check = createDarkCheck(
-                "群晖加密共享文件夹模式（严格截断文件名 ≤ 143 字节 UTF-8，防止 eCryptfs 写入报错）",
-                nasCfg.isSynologyEncryptedMode());
-        addRow(nasForm, gbc, r++, "加密目录兼容", nasEncrypted143Check);
+        nasEncrypted143Check = new CheckBox(I18n.t("settings.nas.enc_check"));
+        nasEncrypted143Check.setSelected(nasCfg.isSynologyEncryptedMode());
+        addRow(nasGrid, r++, I18n.t("settings.nas.enc_label"), nasEncrypted143Check);
 
-        nasCard.add(nasForm, BorderLayout.CENTER);
-        content.add(nasCard);
-        content.add(Box.createVerticalStrut(14));
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.nas"), nasGrid));
 
-        // --- Card 3: Bilibili Account ---
-        Theme.RoundedCardPanel biliCard = createSectionCard("Bilibili 账号会话");
-        JPanel biliBody = new JPanel(new BorderLayout(12, 0));
-        biliBody.setOpaque(false);
+        // --- Card 6: Bilibili Account ---
+        HBox biliBody = new HBox(12);
+        biliBody.setAlignment(Pos.CENTER_LEFT);
 
-        biliStatusLabel = new JLabel();
-        biliStatusLabel.setFont(Theme.FONT_BODY);
-        biliStatusLabel.setIconTextGap(8);
+        biliStatusLabel = new Label();
+        biliStatusLabel.setGraphicTextGap(8);
+        biliStatusLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(biliStatusLabel, Priority.ALWAYS);
         refreshBilibiliStatus();
 
-        JPanel biliBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        biliBtns.setOpaque(false);
+        Button qrBtn = Theme.secondaryButton(I18n.t("settings.bili.qr_btn"));
+        qrBtn.setOnAction(e -> openBilibiliQr());
 
-        Theme.ModernButton qrBtn = Theme.ModernButton.secondary("扫码登录 B站");
-        qrBtn.addActionListener(e -> openBilibiliQr());
-
-        Theme.ModernButton logoutBtn = Theme.ModernButton.dangerGhost("清除登录状态");
-        logoutBtn.addActionListener(e -> {
+        Button logoutBtn = Theme.dangerGhostButton(I18n.t("settings.bili.logout_btn"));
+        logoutBtn.setOnAction(e -> {
             BilibiliSessionStore.clearSavedCookies();
             refreshBilibiliStatus();
             if (onSavedCallback != null) {
@@ -547,64 +477,61 @@ public final class SettingsPanel extends JPanel {
             }
         });
 
-        biliBtns.add(qrBtn);
-        biliBtns.add(logoutBtn);
+        biliBody.getChildren().addAll(biliStatusLabel, qrBtn, logoutBtn);
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.bili"), biliBody));
 
-        biliBody.add(biliStatusLabel, BorderLayout.CENTER);
-        biliBody.add(biliBtns, BorderLayout.EAST);
-        biliCard.add(biliBody, BorderLayout.CENTER);
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.getStyleClass().add("clean-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
 
-        content.add(biliCard);
-        content.add(Box.createVerticalGlue());
+        getChildren().addAll(header, scroll);
+    }
 
-        JScrollPane scroll = new JScrollPane(content);
-        Theme.styleDarkScrollPane(scroll, Theme.BG_CANVAS);
-        add(scroll, BorderLayout.CENTER);
+    private Window ownerWindow() {
+        return getScene() != null ? getScene().getWindow() : null;
     }
 
     public void syncFromConfig() {
+        selectLanguageMode(config.getLanguageMode());
         outputDirField.setText(config.getOutputDir());
-        threadsSpinner.setValue(config.getThreads());
-        concurrentSpinner.setValue(config.getMaxConcurrentTasks());
+        threadsSpinner.getValueFactory().setValue(config.getThreads());
+        concurrentSpinner.getValueFactory().setValue(config.getMaxConcurrentTasks());
         overwriteCheck.setSelected(config.isOverwrite());
-        if (config.getProxyMode() == GuiConfig.ProxyMode.MANUAL) {
-            proxyModeCombo.setSelectedIndex(1);
-        } else if (config.getProxyMode() == GuiConfig.ProxyMode.DIRECT) {
-            proxyModeCombo.setSelectedIndex(2);
-        } else {
-            proxyModeCombo.setSelectedIndex(0);
-        }
+        selectProxyMode(config.getProxyMode());
         proxyUrlField.setText(config.getManualProxyUrl());
-        proxyUrlField.setEnabled(proxyModeCombo.getSelectedIndex() == 1);
+        proxyUrlField.setDisable(proxyModeCombo.getSelectionModel().getSelectedIndex() != 1);
         cookiesField.setText(config.getCookiesPath());
         ffmpegField.setText(config.getFfmpegPath());
         directRateLimitField.setText(formatRateLimitForField(config.getDirectMaxDownBytesPerSec()));
         blockPrivateNetCheck.setSelected(config.isBlockPrivateNet());
+
         BtConfig bt = config.getBt();
-        btPortSpinner.setValue(bt.getListenPort());
+        btPortSpinner.getValueFactory().setValue(bt.getListenPort());
         btDhtCheck.setSelected(bt.isEnableDht());
         btLsdCheck.setSelected(bt.isEnableLsd());
-        btMaxDownSpinner.setValue(bt.getMaxDownloadRateKBps());
-        btMaxUpSpinner.setValue(bt.getMaxUploadRateKBps());
-        btUploadSlotsSpinner.setValue(bt.getMaxUploadSlots());
-        btMaxConnsSpinner.setValue(bt.getMaxConnections());
-        btDiskQueueMbSpinner.setValue(bt.getMaxQueuedDiskBytesMB());
-        btDiskThreadsSpinner.setValue(bt.getDiskIoThreads());
+        btMaxDownSpinner.getValueFactory().setValue(bt.getMaxDownloadRateKBps());
+        btMaxUpSpinner.getValueFactory().setValue(bt.getMaxUploadRateKBps());
+        btUploadSlotsSpinner.getValueFactory().setValue(bt.getMaxUploadSlots());
+        btMaxConnsSpinner.getValueFactory().setValue(bt.getMaxConnections());
+        btDiskQueueMbSpinner.getValueFactory().setValue(bt.getMaxQueuedDiskBytesMB());
+        btDiskThreadsSpinner.getValueFactory().setValue(bt.getDiskIoThreads());
         btSparseCheck.setSelected(bt.isSparseAllocation());
         btOsCacheCheck.setSelected(bt.isEnableOsCache());
         btSeedCheck.setSelected(bt.isSeedAfterComplete());
-        btSeedRatioSpinner.setValue(bt.getSeedRatioLimit());
-        btSeedRatioSpinner.setEnabled(bt.isSeedAfterComplete());
+        btSeedRatioSpinner.getValueFactory().setValue(bt.getSeedRatioLimit());
+        btSeedRatioSpinner.setDisable(!bt.isSeedAfterComplete());
         btProxyField.setText(bt.getBtProxyUrl());
         btDefaultTrackersCheck.setSelected(bt.isUseDefaultTrackers());
         btExtraTrackersArea.setText(bt.getExtraTrackers());
 
         NasConfig nas = config.getNas();
         nasEnabledCheck.setSelected(nas.isEnabled());
-        nasProtocolCombo.setSelectedIndex(protocolToIndex(nas.getProtocol()));
+        nasProtocolCombo.getSelectionModel().select(protocolToIndex(nas.getProtocol()));
         nasHostField.setText(nas.getHost());
         nasHttpsCheck.setSelected(nas.isUseHttps());
-        nasPortSpinner.setValue(nas.getProtocol() == NasConfig.NasProtocol.WEBDAV
+        nasPortSpinner.getValueFactory().setValue(nas.getProtocol() == NasConfig.NasProtocol.WEBDAV
                 ? nas.getWebdavPort() : nas.getPort());
         nasUserField.setText(nas.getUsername());
         nasPasswordField.setText("");
@@ -615,9 +542,9 @@ public final class SettingsPanel extends JPanel {
         nasDefaultRemoteDirField.setText(nas.getDefaultRemoteDir());
         nasAutoUploadCheck.setSelected(nas.isAutoUploadAfterDownload());
         nasDeleteLocalCheck.setSelected(nas.isDeleteLocalAfterUpload());
-        nasDeleteLocalCheck.setEnabled(nas.isAutoUploadAfterDownload());
-        nasConflictCombo.setSelectedIndex(conflictToIndex(nas.getConflictPolicy()));
-        nasStagingModeCombo.setSelectedIndex(stagingToIndex(nas.getStagingMode()));
+        nasDeleteLocalCheck.setDisable(!nas.isAutoUploadAfterDownload());
+        nasConflictCombo.getSelectionModel().select(conflictToIndex(nas.getConflictPolicy()));
+        nasStagingModeCombo.getSelectionModel().select(stagingToIndex(nas.getStagingMode()));
         nasStagingDirField.setText(nas.getLocalStagingDir());
         nasEncrypted143Check.setSelected(nas.isSynologyEncryptedMode());
 
@@ -627,42 +554,41 @@ public final class SettingsPanel extends JPanel {
     public void refreshBilibiliStatus() {
         boolean loggedIn = BilibiliSessionStore.loadSavedCookieHeader() != null;
         if (loggedIn) {
-            biliStatusLabel.setIcon(Icons.dot(9, Theme.ACCENT_GREEN));
-            biliStatusLabel.setForeground(Theme.PILL_GREEN_FG);
-            biliStatusLabel.setText("已登录 · 已保存本地 Cookie，可解锁 1080p / 4K 高画质");
+            biliStatusLabel.setGraphic(Icons.dot(9, Theme.ACCENT_GREEN));
+            biliStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+            biliStatusLabel.setText(I18n.t("settings.bili.logged_in"));
         } else {
-            biliStatusLabel.setIcon(Icons.dot(9, Theme.TEXT_MUTED));
-            biliStatusLabel.setForeground(Theme.TEXT_SECONDARY);
-            biliStatusLabel.setText("未登录 · 当前游客模式最高 480p，扫码一次即可自动保存");
+            biliStatusLabel.setGraphic(Icons.dot(9, Theme.TEXT_MUTED));
+            biliStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+            biliStatusLabel.setText(I18n.t("settings.bili.logged_out"));
         }
     }
 
     private void openBilibiliQr() {
         try {
             DownloadService svc = taskManager.createService();
-            BilibiliQrDialog dlg = new BilibiliQrDialog(owner, svc);
-            dlg.setVisible(true);
+            BilibiliQrDialog dlg = new BilibiliQrDialog(ownerWindow(), svc);
+            dlg.showAndWait();
             refreshBilibiliStatus();
             if (onSavedCallback != null) {
                 onSavedCallback.run();
             }
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "无法启动扫码登录: " + ex.getMessage(),
-                    "错误", JOptionPane.ERROR_MESSAGE);
+            Theme.showError(ownerWindow(), I18n.t("common.error"), I18n.t("settings.bili.qr_fail", ex.getMessage()));
         }
     }
 
     private void onSave() {
         String outDir = outputDirField.getText().trim();
         if (outDir.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "下载目录不能为空。", "提示", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(ownerWindow(), I18n.t("common.tip"), I18n.t("settings.err.dir_empty"));
             return;
         }
-        int modeIdx = proxyModeCombo.getSelectedIndex();
+        int modeIdx = proxyModeCombo.getSelectionModel().getSelectedIndex();
         GuiConfig.ProxyMode mode = modeIdx == 1 ? GuiConfig.ProxyMode.MANUAL
                 : (modeIdx == 2 ? GuiConfig.ProxyMode.DIRECT : GuiConfig.ProxyMode.AUTO);
         if (mode == GuiConfig.ProxyMode.MANUAL && proxyUrlField.getText().trim().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "手动代理模式下请输入代理地址。", "提示", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(ownerWindow(), I18n.t("common.tip"), I18n.t("settings.err.proxy_empty"));
             return;
         }
 
@@ -674,16 +600,18 @@ public final class SettingsPanel extends JPanel {
             try {
                 directMaxRate = TokenBucketRateLimiter.parseRateLimit(rawDirectRate);
             } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(this,
-                        "直链全局限速格式无效（示例：0、512K、5M、2MB/s）：\n" + ex.getMessage(),
-                        "配置错误", JOptionPane.ERROR_MESSAGE);
+                Theme.showError(ownerWindow(), I18n.t("settings.err.config_title"),
+                        I18n.t("settings.err.rate_invalid", ex.getMessage()));
                 return;
             }
         }
 
+        GuiConfig.LanguageMode prevLang = config.getLanguageMode();
+        GuiConfig.LanguageMode nextLang = indexToLanguageMode(languageCombo.getSelectionModel().getSelectedIndex());
+        config.setLanguageMode(nextLang);
         config.setOutputDir(outDir);
-        config.setThreads(((Number) threadsSpinner.getValue()).intValue());
-        config.setMaxConcurrentTasks(((Number) concurrentSpinner.getValue()).intValue());
+        config.setThreads(getIntSpinnerValue(threadsSpinner));
+        config.setMaxConcurrentTasks(getIntSpinnerValue(concurrentSpinner));
         config.setProxyMode(mode);
         config.setManualProxyUrl(proxyUrlField.getText().trim());
         config.setCookiesPath(cookiesField.getText().trim());
@@ -693,19 +621,19 @@ public final class SettingsPanel extends JPanel {
         config.setBlockPrivateNet(blockPrivateNetCheck.isSelected());
 
         BtConfig bt = config.getBt();
-        bt.setListenPort(((Number) btPortSpinner.getValue()).intValue());
+        bt.setListenPort(getIntSpinnerValue(btPortSpinner));
         bt.setEnableDht(btDhtCheck.isSelected());
         bt.setEnableLsd(btLsdCheck.isSelected());
-        bt.setMaxDownloadRateKBps(((Number) btMaxDownSpinner.getValue()).intValue());
-        bt.setMaxUploadRateKBps(((Number) btMaxUpSpinner.getValue()).intValue());
-        bt.setMaxUploadSlots(((Number) btUploadSlotsSpinner.getValue()).intValue());
-        bt.setMaxConnections(((Number) btMaxConnsSpinner.getValue()).intValue());
-        bt.setMaxQueuedDiskBytesMB(((Number) btDiskQueueMbSpinner.getValue()).intValue());
-        bt.setDiskIoThreads(((Number) btDiskThreadsSpinner.getValue()).intValue());
+        bt.setMaxDownloadRateKBps(getIntSpinnerValue(btMaxDownSpinner));
+        bt.setMaxUploadRateKBps(getIntSpinnerValue(btMaxUpSpinner));
+        bt.setMaxUploadSlots(getIntSpinnerValue(btUploadSlotsSpinner));
+        bt.setMaxConnections(getIntSpinnerValue(btMaxConnsSpinner));
+        bt.setMaxQueuedDiskBytesMB(getIntSpinnerValue(btDiskQueueMbSpinner));
+        bt.setDiskIoThreads(getIntSpinnerValue(btDiskThreadsSpinner));
         bt.setSparseAllocation(btSparseCheck.isSelected());
         bt.setEnableOsCache(btOsCacheCheck.isSelected());
         bt.setSeedAfterComplete(btSeedCheck.isSelected());
-        bt.setSeedRatioLimit(((Number) btSeedRatioSpinner.getValue()).doubleValue());
+        bt.setSeedRatioLimit(getDoubleSpinnerValue(btSeedRatioSpinner));
         bt.setBtProxyUrl(btProxyField.getText().trim());
         bt.setUseDefaultTrackers(btDefaultTrackersCheck.isSelected());
         bt.setExtraTrackers(btExtraTrackersArea.getText());
@@ -713,11 +641,11 @@ public final class SettingsPanel extends JPanel {
 
         NasConfig nas = config.getNas();
         nas.setEnabled(nasEnabledCheck.isSelected());
-        NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectedIndex());
+        NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectionModel().getSelectedIndex());
         nas.setProtocol(proto);
         nas.setHost(nasHostField.getText().trim());
         nas.setUseHttps(nasHttpsCheck.isSelected());
-        int chosenPort = ((Number) nasPortSpinner.getValue()).intValue();
+        int chosenPort = getIntSpinnerValue(nasPortSpinner);
         if (proto == NasConfig.NasProtocol.WEBDAV) {
             nas.setWebdavPort(chosenPort);
         } else {
@@ -728,15 +656,13 @@ public final class SettingsPanel extends JPanel {
         nas.setDefaultRemoteDir(nasDefaultRemoteDirField.getText().trim());
         nas.setAutoUploadAfterDownload(nasAutoUploadCheck.isSelected());
         nas.setDeleteLocalAfterUpload(nasAutoUploadCheck.isSelected() && nasDeleteLocalCheck.isSelected());
-        nas.setConflictPolicy(indexToConflict(nasConflictCombo.getSelectedIndex()));
-        nas.setStagingMode(indexToStaging(nasStagingModeCombo.getSelectedIndex()));
+        nas.setConflictPolicy(indexToConflict(nasConflictCombo.getSelectionModel().getSelectedIndex()));
+        nas.setStagingMode(indexToStaging(nasStagingModeCombo.getSelectionModel().getSelectedIndex()));
         nas.setLocalStagingDir(nasStagingDirField.getText().trim());
         nas.setSynologyEncryptedMode(nasEncrypted143Check.isSelected());
 
-        char[] rawPwd = nasPasswordField.getPassword();
-        if (rawPwd != null && rawPwd.length > 0) {
-            String plainPwd = new String(rawPwd);
-            java.util.Arrays.fill(rawPwd, '\0');
+        String plainPwd = nasPasswordField.getText();
+        if (plainPwd != null && !plainPwd.isEmpty()) {
             try {
                 String encrypted = taskManager.getNasFileService().getSecretStore().encrypt(plainPwd);
                 nas.setEncryptedSecret(encrypted);
@@ -744,8 +670,8 @@ public final class SettingsPanel extends JPanel {
                 nasClearSavedSecret = false;
                 nasPasswordField.setText("");
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "加密保存 NAS 密码失败: " + ex.getMessage(),
-                        "安全存储错误", JOptionPane.ERROR_MESSAGE);
+                Theme.showError(ownerWindow(), I18n.t("settings.err.secret_title"),
+                        I18n.t("settings.err.secret_fail", ex.getMessage()));
                 return;
             }
         } else if (nasClearSavedSecret) {
@@ -763,137 +689,150 @@ public final class SettingsPanel extends JPanel {
             config.resolveProxyConfig();
             taskManager.applyConfigChanges();
         } catch (IllegalArgumentException ex) {
-            JOptionPane.showMessageDialog(this, "代理或 BT 参数格式无效: " + ex.getMessage(),
-                    "配置错误", JOptionPane.ERROR_MESSAGE);
+            Theme.showError(ownerWindow(), I18n.t("settings.err.config_title"),
+                    I18n.t("settings.err.invalid_params", ex.getMessage()));
             return;
         }
+
+        if (prevLang != nextLang && onLanguageChanged != null) {
+            onLanguageChanged.run();
+            return;
+        }
+
         if (onSavedCallback != null) {
             onSavedCallback.run();
         }
 
         savedToastLabel.setVisible(true);
-        Timer t = new Timer(2200, ev -> savedToastLabel.setVisible(false));
-        t.setRepeats(false);
-        t.start();
+        PauseTransition hideToast = new PauseTransition(Duration.seconds(2.2));
+        hideToast.setOnFinished(ev -> savedToastLabel.setVisible(false));
+        hideToast.play();
     }
 
-    private Theme.RoundedCardPanel createSectionCard(String heading) {
-        Theme.RoundedCardPanel card = new Theme.RoundedCardPanel(12);
-        card.setLayout(new BorderLayout(0, 14));
-        card.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 360));
+    private void selectLanguageMode(GuiConfig.LanguageMode mode) {
+        if (mode == GuiConfig.LanguageMode.ZH_CN) {
+            languageCombo.getSelectionModel().select(1);
+        } else if (mode == GuiConfig.LanguageMode.EN_US) {
+            languageCombo.getSelectionModel().select(2);
+        } else {
+            languageCombo.getSelectionModel().select(0);
+        }
+    }
 
-        JLabel title = new JLabel(heading);
-        title.setFont(Theme.FONT_SECTION);
-        title.setForeground(Theme.TEXT_PRIMARY);
-        card.add(title, BorderLayout.NORTH);
+    private static GuiConfig.LanguageMode indexToLanguageMode(int idx) {
+        if (idx == 1) {
+            return GuiConfig.LanguageMode.ZH_CN;
+        }
+        if (idx == 2) {
+            return GuiConfig.LanguageMode.EN_US;
+        }
+        return GuiConfig.LanguageMode.AUTO;
+    }
+
+    private void selectProxyMode(GuiConfig.ProxyMode mode) {
+        if (mode == GuiConfig.ProxyMode.MANUAL) {
+            proxyModeCombo.getSelectionModel().select(1);
+        } else if (mode == GuiConfig.ProxyMode.DIRECT) {
+            proxyModeCombo.getSelectionModel().select(2);
+        } else {
+            proxyModeCombo.getSelectionModel().select(0);
+        }
+    }
+
+    private VBox createSectionCard(String heading, Node body) {
+        VBox card = new VBox(14);
+        card.getStyleClass().add("surface-card");
+        card.setPadding(new Insets(18, 20, 18, 20));
+        Label title = new Label(heading);
+        title.getStyleClass().add("section-heading");
+        card.getChildren().addAll(title, body);
         return card;
     }
 
-    private JPanel createGridPanel() {
-        JPanel p = new JPanel(new GridBagLayout());
-        p.setOpaque(false);
-        return p;
+    private GridPane createFormGrid() {
+        GridPane grid = new GridPane();
+        grid.setHgap(14);
+        grid.setVgap(10);
+        ColumnConstraints col0 = new ColumnConstraints();
+        col0.setMinWidth(124);
+        col0.setPrefWidth(124);
+        ColumnConstraints col1 = new ColumnConstraints();
+        col1.setHgrow(Priority.ALWAYS);
+        grid.getColumnConstraints().addAll(col0, col1);
+        return grid;
     }
 
-    private GridBagConstraints createGbc() {
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 4, 6, 8);
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        return gbc;
+    private void addRow(GridPane grid, int row, String labelText, Node control) {
+        Label lbl = new Label(labelText);
+        lbl.getStyleClass().add("form-label");
+        grid.add(lbl, 0, row);
+        grid.add(control, 1, row);
     }
 
-    private void addRow(JPanel panel, GridBagConstraints gbc, int row, String labelText, Component comp) {
-        gbc.gridy = row;
-        gbc.gridx = 0;
-        gbc.weightx = 0.0;
-        JLabel label = new JLabel(labelText);
-        label.setFont(Theme.FONT_SMALL_BOLD);
-        label.setForeground(Theme.TEXT_SECONDARY);
-        label.setPreferredSize(new Dimension(115, 24));
-        panel.add(label, gbc);
-
-        gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        panel.add(comp, gbc);
+    private static FlowPane createInlineFlow() {
+        FlowPane fp = new FlowPane(10, 8);
+        fp.setAlignment(Pos.CENTER_LEFT);
+        return fp;
     }
 
-    private JLabel mutedLabel(String text) {
-        JLabel l = new JLabel(text);
-        l.setFont(Theme.FONT_SMALL);
-        l.setForeground(Theme.TEXT_SECONDARY);
+    private static Label mutedLabel(String text) {
+        Label l = new Label(text);
+        l.getStyleClass().add("muted-label");
         return l;
     }
 
-    private JCheckBox createDarkCheck(String text, boolean selected) {
-        JCheckBox cb = new JCheckBox(text);
-        cb.setOpaque(false);
-        cb.setForeground(Theme.TEXT_SECONDARY);
-        cb.setFont(Theme.FONT_SMALL);
-        cb.setFocusPainted(false);
-        cb.setSelected(selected);
-        return cb;
-    }
-
-    private JSpinner createDarkSpinner(int value, int min, int max) {
-        return createDarkSpinner(value, min, max, 68);
-    }
-
-    private JSpinner createDarkSpinner(int value, int min, int max, int width) {
-        JSpinner sp = new JSpinner(new SpinnerNumberModel(value, min, max, 1));
-        styleDarkSpinner(sp, width);
+    private static Spinner<Integer> createIntSpinner(int min, int max, int initial, double width) {
+        int clamped = Math.max(min, Math.min(max, initial));
+        Spinner<Integer> sp = new Spinner<>(min, max, clamped);
+        sp.setEditable(true);
+        sp.setPrefWidth(width);
         return sp;
     }
 
-    private void styleDarkSpinner(JSpinner sp, int width) {
-        sp.setPreferredSize(new Dimension(width, 30));
-        sp.setBorder(BorderFactory.createLineBorder(Theme.BORDER_DEFAULT, 1, true));
-        if (sp.getEditor() instanceof JSpinner.DefaultEditor) {
-            JSpinner.DefaultEditor ed = (JSpinner.DefaultEditor) sp.getEditor();
-            ed.getTextField().setBackground(Theme.BG_INPUT);
-            ed.getTextField().setForeground(Theme.TEXT_PRIMARY);
-            ed.getTextField().setCaretColor(Theme.ACCENT_BLUE);
+    private static int getIntSpinnerValue(Spinner<Integer> sp) {
+        try {
+            sp.increment(0);
+        } catch (Exception ignored) {
+        }
+        Integer v = sp.getValue();
+        return v != null ? v : 0;
+    }
+
+    private static double getDoubleSpinnerValue(Spinner<Double> sp) {
+        try {
+            sp.increment(0);
+        } catch (Exception ignored) {
+        }
+        Double v = sp.getValue();
+        return v != null ? v : 0.0;
+    }
+
+    private static HBox withTrailingBtn(TextField field, Button btn) {
+        HBox.setHgrow(field, Priority.ALWAYS);
+        HBox box = new HBox(8, field, btn);
+        box.setAlignment(Pos.CENTER_LEFT);
+        return box;
+    }
+
+    private void chooseDirectory(TextField target) {
+        DirectoryChooser dc = new DirectoryChooser();
+        dc.setTitle(I18n.t("settings.choose_dir"));
+        File init = new File(target.getText().trim());
+        if (init.isDirectory()) {
+            dc.setInitialDirectory(init);
+        }
+        File chosen = dc.showDialog(ownerWindow());
+        if (chosen != null) {
+            target.setText(chosen.getAbsolutePath());
         }
     }
 
-    private JPanel wrapWithButton(Component field, Theme.ModernButton btn) {
-        JPanel p = new JPanel(new BorderLayout(8, 0));
-        p.setOpaque(false);
-        p.add(field, BorderLayout.CENTER);
-        p.add(btn, BorderLayout.EAST);
-        return p;
-    }
-
-    private void chooseDirectory(Theme.PlaceholderTextField target) {
-        JFileChooser fc = new JFileChooser(new File(target.getText().trim()));
-        fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        fc.setDialogTitle("选择下载保存目录");
-        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
-            target.setText(fc.getSelectedFile().getAbsolutePath());
-        }
-    }
-
-    private static String formatRateLimitForField(long bytesPerSec) {
-        if (bytesPerSec <= 0L) {
-            return "0";
-        }
-        if (bytesPerSec % (1024L * 1024L) == 0L) {
-            return (bytesPerSec / (1024L * 1024L)) + "M";
-        }
-        if (bytesPerSec % 1024L == 0L) {
-            return (bytesPerSec / 1024L) + "K";
-        }
-        return String.valueOf(bytesPerSec);
-    }
-
-    private void chooseFile(Theme.PlaceholderTextField target, String title) {
-        JFileChooser fc = new JFileChooser();
-        fc.setFileSelectionMode(JFileChooser.FILES_ONLY);
-        fc.setDialogTitle(title);
-        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION && fc.getSelectedFile() != null) {
-            target.setText(fc.getSelectedFile().getAbsolutePath());
+    private void chooseFile(TextField target, String title) {
+        FileChooser fc = new FileChooser();
+        fc.setTitle(title);
+        File chosen = fc.showOpenDialog(ownerWindow());
+        if (chosen != null) {
+            target.setText(chosen.getAbsolutePath());
         }
     }
 
@@ -901,11 +840,11 @@ public final class SettingsPanel extends JPanel {
         NasConfig preview = new NasConfig();
         NasConfig current = config.getNas();
         preview.setEnabled(true);
-        NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectedIndex());
+        NasConfig.NasProtocol proto = indexToProtocol(nasProtocolCombo.getSelectionModel().getSelectedIndex());
         preview.setProtocol(proto);
         preview.setHost(nasHostField.getText().trim());
         preview.setUseHttps(nasHttpsCheck.isSelected());
-        int port = ((Number) nasPortSpinner.getValue()).intValue();
+        int port = getIntSpinnerValue(nasPortSpinner);
         if (proto == NasConfig.NasProtocol.WEBDAV) {
             preview.setWebdavPort(port);
             preview.setPort(current.getPort());
@@ -927,54 +866,45 @@ public final class SettingsPanel extends JPanel {
     }
 
     private String readTempPasswordOverride() {
-        char[] chars = nasPasswordField.getPassword();
-        if (chars == null || chars.length == 0) {
-            return null;
-        }
-        String pwd = new String(chars);
-        java.util.Arrays.fill(chars, '\0');
-        return pwd;
+        String pwd = nasPasswordField.getText();
+        return (pwd != null && !pwd.isEmpty()) ? pwd : null;
     }
 
     private void runNasConnectionTest(final String otpCode) {
         final NasConfig preview = buildPreviewNasConfig();
         if (preview.getProtocol() != NasConfig.NasProtocol.SMB_STAGING && preview.getHost().isEmpty()) {
-            nasTestResultLabel.setForeground(Theme.ACCENT_AMBER);
-            nasTestResultLabel.setText("请先填写群晖 NAS 主机地址或局域网 IP");
+            nasTestResultLabel.setTextFill(Theme.ACCENT_AMBER);
+            nasTestResultLabel.setText(I18n.t("settings.nas.test_need_host"));
             return;
         }
         final String pwdOverride = readTempPasswordOverride();
-        nasTestBtn.setEnabled(false);
-        nasTestResultLabel.setForeground(Theme.TEXT_SECONDARY);
-        nasTestResultLabel.setText("正在连接群晖 NAS 进行检测...");
+        nasTestBtn.setDisable(true);
+        nasTestResultLabel.setTextFill(Theme.TEXT_SECONDARY);
+        nasTestResultLabel.setText(I18n.t("settings.nas.testing"));
 
-        new SwingWorker<NasFileService.ConnectionTestResult, Void>() {
-            @Override
-            protected NasFileService.ConnectionTestResult doInBackground() throws Exception {
-                return taskManager.getNasFileService().testConnection(preview, pwdOverride, otpCode);
-            }
-
-            @Override
-            protected void done() {
-                nasTestBtn.setEnabled(true);
-                try {
-                    NasFileService.ConnectionTestResult res = get();
-                    // Persist newly received trusted device token (did) back into live config
+        Thread t = new Thread(() -> {
+            try {
+                NasFileService.ConnectionTestResult res = taskManager.getNasFileService()
+                        .testConnection(preview, pwdOverride, otpCode);
+                Platform.runLater(() -> {
+                    nasTestBtn.setDisable(false);
                     if (res.isSavedTrustedDeviceToken() && !preview.getEncryptedDeviceToken().isEmpty()) {
                         config.getNas().setEncryptedDeviceToken(preview.getEncryptedDeviceToken());
                         config.save();
                     }
                     String text = "✓ " + res.getSummary();
                     if (!res.getWarning().isEmpty()) {
-                        text += "  [提示: " + res.getWarning() + "]";
+                        text += I18n.t("settings.nas.test_warn", res.getWarning());
                     }
-                    nasTestResultLabel.setForeground(Theme.PILL_GREEN_FG);
+                    nasTestResultLabel.setTextFill(Theme.PILL_GREEN_FG);
                     nasTestResultLabel.setText(text);
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    if (cause instanceof NasTlsException) {
-                        NasTlsException tlsEx = (NasTlsException) cause;
-                        if (NasCertTrustDialog.showAndConfirm(SettingsPanel.this, tlsEx)) {
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    nasTestBtn.setDisable(false);
+                    if (ex instanceof NasTlsException) {
+                        NasTlsException tlsEx = (NasTlsException) ex;
+                        if (NasCertTrustDialog.showAndConfirm(ownerWindow(), tlsEx)) {
                             nasPendingTrustedCertSha256 = tlsEx.getSha256Fingerprint();
                             config.getNas().setTrustedCertSha256(nasPendingTrustedCertSha256);
                             config.save();
@@ -982,41 +912,42 @@ public final class SettingsPanel extends JPanel {
                             runNasConnectionTest(otpCode);
                             return;
                         }
-                        nasTestResultLabel.setForeground(Theme.ACCENT_AMBER);
-                        nasTestResultLabel.setText("已取消信任自签名证书");
+                        nasTestResultLabel.setTextFill(Theme.ACCENT_AMBER);
+                        nasTestResultLabel.setText(I18n.t("settings.nas.cert_cancelled"));
                         return;
                     }
-                    if (cause instanceof SynologyApiException && ((SynologyApiException) cause).isOtpRequired()) {
-                        String code = NasOtpDialog.promptOtp(SettingsPanel.this, preview.getUsername());
+                    if (ex instanceof SynologyApiException && ((SynologyApiException) ex).isOtpRequired()) {
+                        String code = NasOtpDialog.promptOtp(ownerWindow(), preview.getUsername());
                         if (code != null && !code.isEmpty()) {
                             runNasConnectionTest(code);
                             return;
                         }
-                        nasTestResultLabel.setForeground(Theme.ACCENT_AMBER);
-                        nasTestResultLabel.setText("已取消双重验证 (2FA)");
+                        nasTestResultLabel.setTextFill(Theme.ACCENT_AMBER);
+                        nasTestResultLabel.setText(I18n.t("settings.nas.otp_cancelled"));
                         return;
                     }
-                    nasTestResultLabel.setForeground(Theme.ACCENT_RED);
-                    nasTestResultLabel.setText("连接失败: " + (cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName()));
-                }
+                    nasTestResultLabel.setTextFill(Theme.ACCENT_RED);
+                    nasTestResultLabel.setText(I18n.t("settings.nas.test_fail",
+                            ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName()));
+                });
             }
-        }.execute();
+        }, "ytdl-nas-test");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void openNasRemoteFolderPicker() {
         NasConfig preview = buildPreviewNasConfig();
         if (preview.getProtocol() == NasConfig.NasProtocol.SMB_STAGING) {
-            JOptionPane.showMessageDialog(this, "当前协议为仅 SMB 暂存模式，无需选择远端目录。",
-                    "提示", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("settings.nas.browse_smb"));
             return;
         }
         if (preview.getHost().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先填写群晖 NAS 服务器地址。",
-                    "提示", JOptionPane.WARNING_MESSAGE);
+            Theme.showWarning(ownerWindow(), I18n.t("common.tip"), I18n.t("settings.nas.browse_need_host"));
             return;
         }
         String chosen = NasRemoteFolderDialog.chooseFolder(
-                this,
+                ownerWindow(),
                 taskManager.getNasFileService(),
                 preview,
                 readTempPasswordOverride(),
@@ -1031,11 +962,11 @@ public final class SettingsPanel extends JPanel {
                 && (!config.getNas().getEncryptedSecret().isEmpty()
                 || !config.getNas().getEncryptedWebdavSecret().isEmpty());
         if (hasSaved) {
-            nasPasswordHintLabel.setForeground(Theme.PILL_GREEN_FG);
-            nasPasswordHintLabel.setText("已加密保存（留空不变）");
+            nasPasswordHintLabel.setTextFill(Theme.PILL_GREEN_FG);
+            nasPasswordHintLabel.setText(I18n.t("settings.nas.pwd_saved"));
         } else {
-            nasPasswordHintLabel.setForeground(Theme.TEXT_MUTED);
-            nasPasswordHintLabel.setText("未保存密码");
+            nasPasswordHintLabel.setTextFill(Theme.TEXT_MUTED);
+            nasPasswordHintLabel.setText(I18n.t("settings.nas.pwd_none"));
         }
     }
 
@@ -1043,12 +974,25 @@ public final class SettingsPanel extends JPanel {
         if (nasPendingTrustedCertSha256 != null && !nasPendingTrustedCertSha256.trim().isEmpty()) {
             String fp = nasPendingTrustedCertSha256.trim();
             String shortFp = fp.length() > 26 ? fp.substring(0, 26) + "..." : fp;
-            nasCertStatusLabel.setForeground(Theme.PILL_GREEN_FG);
-            nasCertStatusLabel.setText("已固定 SHA-256: " + shortFp);
+            nasCertStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+            nasCertStatusLabel.setText(I18n.t("settings.nas.cert_pinned", shortFp));
         } else {
-            nasCertStatusLabel.setForeground(Theme.TEXT_MUTED);
-            nasCertStatusLabel.setText("未固定证书（首次 HTTPS 连接弹窗验证）");
+            nasCertStatusLabel.setTextFill(Theme.TEXT_MUTED);
+            nasCertStatusLabel.setText(I18n.t("settings.nas.cert_none"));
         }
+    }
+
+    private static String formatRateLimitForField(long bytesPerSec) {
+        if (bytesPerSec <= 0L) {
+            return "0";
+        }
+        if (bytesPerSec % (1024L * 1024L) == 0L) {
+            return (bytesPerSec / (1024L * 1024L)) + "M";
+        }
+        if (bytesPerSec % 1024L == 0L) {
+            return (bytesPerSec / 1024L) + "K";
+        }
+        return String.valueOf(bytesPerSec);
     }
 
     private static int protocolToIndex(NasConfig.NasProtocol p) {

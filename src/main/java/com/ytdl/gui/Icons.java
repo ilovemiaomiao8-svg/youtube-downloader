@@ -1,277 +1,199 @@
 package com.ytdl.gui;
 
-import javax.swing.Icon;
-import java.awt.BasicStroke;
-import java.awt.Color;
-import java.awt.Component;
-import java.awt.GradientPaint;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.geom.Path2D;
+import javafx.scene.Node;
+import javafx.scene.image.Image;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.Stop;
+import javafx.scene.shape.Circle;
+import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.SVGPath;
+import javafx.scene.shape.StrokeLineCap;
+import javafx.scene.shape.StrokeLineJoin;
 
 /**
- * Crisp Java2D vector icons (HiDPI-safe, zero external image dependencies).
+ * Crisp JavaFX vector SVG icons (HiDPI-safe, Lucide/Feather style, zero font-glyph issues).
  */
 public final class Icons {
 
     private Icons() {
     }
 
-    public static Icon appLogo(int size) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setPaint(new GradientPaint(x, y, Theme.ACCENT_BLUE, x + w, y + h, Theme.ACCENT_VIOLET));
-                g2.fillRoundRect(x, y, w, h, w / 3, h / 3);
+    /**
+     * Branded rounded gradient app logo node for the sidebar header.
+     */
+    public static Node appLogo(double size) {
+        StackPane pane = new StackPane();
+        pane.setPrefSize(size, size);
+        pane.setMinSize(size, size);
+        pane.setMaxSize(size, size);
 
-                g2.setColor(Color.WHITE);
-                g2.setStroke(new BasicStroke(Math.max(1.8f, w * 0.09f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int cx = x + w / 2;
-                int top = y + (int) (h * 0.26);
-                int mid = y + (int) (h * 0.62);
-                int arrowW = (int) (w * 0.22);
-                g2.drawLine(cx, top, cx, mid);
-                g2.drawLine(cx - arrowW, mid - arrowW, cx, mid);
-                g2.drawLine(cx + arrowW, mid - arrowW, cx, mid);
+        Rectangle bg = new Rectangle(size, size);
+        bg.setArcWidth(size * 0.34);
+        bg.setArcHeight(size * 0.34);
+        bg.setFill(new LinearGradient(0, 0, 1, 1, true, CycleMethod.NO_CYCLE,
+                new Stop(0, Color.web("#3B82F6")),
+                new Stop(1, Color.web("#6366F1"))));
 
-                int baseY = y + (int) (h * 0.76);
-                g2.drawLine(x + (int) (w * 0.26), baseY, x + (int) (w * 0.74), baseY);
-            }
-        };
+        SVGPath arrow = strokeIcon("M12 4 L12 15 M7 11 L12 16 L17 11 M5 19 L19 19",
+                size * 0.62, Color.WHITE, 2.2);
+
+        pane.getChildren().addAll(bg, arrow);
+        return pane;
     }
 
-    public static Icon download(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int cx = x + w / 2;
-                g2.drawLine(cx, y + 2, cx, y + h - 6);
-                g2.drawLine(cx - 4, y + h - 9, cx, y + h - 5);
-                g2.drawLine(cx + 4, y + h - 9, cx, y + h - 5);
-                g2.drawLine(x + 3, y + h - 2, x + w - 3, y + h - 2);
-            }
-        };
-    }
+    /**
+     * Renders a crisp HiDPI app icon Image suitable for Stage.getIcons().
+     */
+    public static Image createStageIcon() {
+        int size = 64;
+        java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(
+                size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g2 = bi.createGraphics();
+        try {
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+                    java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setPaint(new java.awt.GradientPaint(
+                    0, 0, new java.awt.Color(0x3B, 0x82, 0xF6),
+                    size, size, new java.awt.Color(0x63, 0x66, 0xF1)));
+            g2.fillRoundRect(2, 2, size - 4, size - 4, 18, 18);
 
-    public static Icon bolt(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                Path2D p = new Path2D.Double();
-                p.moveTo(x + w * 0.58, y + h * 0.12);
-                p.lineTo(x + w * 0.24, y + h * 0.56);
-                p.lineTo(x + w * 0.52, y + h * 0.56);
-                p.lineTo(x + w * 0.42, y + h * 0.88);
-                p.lineTo(x + w * 0.76, y + h * 0.44);
-                p.lineTo(x + w * 0.48, y + h * 0.44);
-                p.closePath();
-                g2.draw(p);
-            }
-        };
-    }
-
-    public static Icon checkCircle(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.drawOval(x + 2, y + 2, w - 4, h - 4);
-                g2.drawLine(x + 5, y + h / 2, x + w / 2 - 1, y + h - 5);
-                g2.drawLine(x + w / 2 - 1, y + h - 5, x + w - 4, y + 5);
-            }
-        };
-    }
-
-    public static Icon terminal(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.drawRoundRect(x + 2, y + 3, w - 4, h - 6, 3, 3);
-                g2.drawLine(x + 5, y + 7, x + 8, y + 9);
-                g2.drawLine(x + 8, y + 9, x + 5, y + 11);
-                g2.drawLine(x + 10, y + 11, x + w - 5, y + 11);
-            }
-        };
-    }
-
-    public static Icon sliders(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int y1 = y + 4;
-                int y2 = y + h / 2;
-                int y3 = y + h - 4;
-                g2.drawLine(x + 2, y1, x + w - 2, y1);
-                g2.drawLine(x + 2, y2, x + w - 2, y2);
-                g2.drawLine(x + 2, y3, x + w - 2, y3);
-                g2.fillOval(x + 5, y1 - 2, 4, 4);
-                g2.fillOval(x + w - 9, y2 - 2, 4, 4);
-                g2.fillOval(x + 7, y3 - 2, 4, 4);
-            }
-        };
-    }
-
-    public static Icon search(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int r = (int) (Math.min(w, h) * 0.56);
-                g2.drawOval(x + 2, y + 2, r, r);
-                int sx = x + 2 + (int) (r * 0.82);
-                int sy = y + 2 + (int) (r * 0.82);
-                g2.drawLine(sx, sy, x + w - 2, y + h - 2);
-            }
-        };
-    }
-
-    public static Icon torrent(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int cx = x + w / 2;
-                int cy = y + h / 2;
-                g2.drawOval(x + 2, y + 2, w - 4, h - 4);
-                g2.drawLine(cx, y + 4, cx, y + h - 4);
-                g2.drawLine(cx - 3, cy + 1, cx, y + h - 4);
-                g2.drawLine(cx + 3, cy + 1, cx, y + h - 4);
-            }
-        };
-    }
-
-    public static Icon folder(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                Path2D p = new Path2D.Double();
-                p.moveTo(x + 2, y + 4);
-                p.lineTo(x + 6, y + 4);
-                p.lineTo(x + 8, y + 6);
-                p.lineTo(x + w - 2, y + 6);
-                p.lineTo(x + w - 2, y + h - 3);
-                p.lineTo(x + 2, y + h - 3);
-                p.closePath();
-                g2.draw(p);
-            }
-        };
-    }
-
-    public static Icon pause(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                int barW = Math.max(2, w / 5);
-                int barH = h - 6;
-                g2.fillRoundRect(x + w / 3 - barW / 2, y + 3, barW, barH, 2, 2);
-                g2.fillRoundRect(x + (w * 2) / 3 - barW / 2, y + 3, barW, barH, 2, 2);
-            }
-        };
-    }
-
-    public static Icon play(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                Path2D p = new Path2D.Double();
-                p.moveTo(x + 4, y + 3);
-                p.lineTo(x + w - 3, y + h / 2.0);
-                p.lineTo(x + 4, y + h - 3);
-                p.closePath();
-                g2.fill(p);
-            }
-        };
-    }
-
-    public static Icon close(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.drawLine(x + 4, y + 4, x + w - 4, y + h - 4);
-                g2.drawLine(x + w - 4, y + 4, x + 4, y + h - 4);
-            }
-        };
-    }
-
-    public static Icon nasServer(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int halfH = (h - 5) / 2;
-                // Upper NAS bay
-                g2.drawRoundRect(x + 2, y + 2, w - 4, halfH, 3, 3);
-                g2.fillOval(x + 5, y + 2 + halfH / 2 - 1, 2, 2);
-                g2.drawLine(x + w - 7, y + 2 + halfH / 2, x + w - 5, y + 2 + halfH / 2);
-                // Lower NAS bay
-                int y2 = y + 3 + halfH;
-                g2.drawRoundRect(x + 2, y2, w - 4, halfH, 3, 3);
-                g2.fillOval(x + 5, y2 + halfH / 2 - 1, 2, 2);
-                g2.drawLine(x + w - 7, y2 + halfH / 2, x + w - 5, y2 + halfH / 2);
-            }
-        };
-    }
-
-    public static Icon dot(int size, Color color) {
-        return new VectorIcon(size, size) {
-            @Override
-            protected void paint(Graphics2D g2, int x, int y, int w, int h) {
-                g2.setColor(color);
-                g2.fillOval(x + 1, y + 1, w - 2, h - 2);
-            }
-        };
-    }
-
-    private abstract static class VectorIcon implements Icon {
-        private final int width;
-        private final int height;
-
-        VectorIcon(int width, int height) {
-            this.width = width;
-            this.height = height;
+            g2.setColor(java.awt.Color.WHITE);
+            g2.setStroke(new java.awt.BasicStroke(
+                    5.2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+            g2.drawLine(32, 16, 32, 39);
+            g2.drawLine(20, 29, 32, 41);
+            g2.drawLine(44, 29, 32, 41);
+            g2.drawLine(17, 49, 47, 49);
+        } finally {
+            g2.dispose();
         }
+        return Theme.toFxImage(bi);
+    }
 
-        protected abstract void paint(Graphics2D g2, int x, int y, int w, int h);
+    public static Node download(double size, Color color) {
+        return wrapStroke("M12 3 L12 15 M7 10 L12 15 L17 10 M4 20 L20 20", size, color, 1.8);
+    }
 
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-                paint(g2, x, y, width, height);
-            } finally {
-                g2.dispose();
-            }
-        }
+    public static Node bolt(double size, Color color) {
+        return wrapStroke("M13 2 L4 14 L11 14 L10 22 L20 10 L13 10 Z", size, color, 1.7);
+    }
 
-        @Override
-        public int getIconWidth() {
-            return width;
-        }
+    public static Node checkCircle(double size, Color color) {
+        return wrapStroke("M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M8.5 12.5 L11 15 L16 9.5", size, color, 1.7);
+    }
 
-        @Override
-        public int getIconHeight() {
-            return height;
-        }
+    public static Node terminal(double size, Color color) {
+        return wrapStroke("M3 5 H21 V19 H3 Z M7 10 L10 12.5 L7 15 M12 15 H17", size, color, 1.7);
+    }
+
+    public static Node sliders(double size, Color color) {
+        return wrapStroke("M4 6 H20 M4 12 H20 M4 18 H20 M8 4 V8 M16 10 V14 M10 16 V20", size, color, 1.8);
+    }
+
+    public static Node search(double size, Color color) {
+        return wrapStroke("M11 4 A7 7 0 1 0 11 18 A7 7 0 1 0 11 4 M16.5 16.5 L21 21", size, color, 1.8);
+    }
+
+    public static Node torrent(double size, Color color) {
+        return wrapStroke("M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 7 L12 17 M8.5 13.5 L12 17 L15.5 13.5",
+                size, color, 1.7);
+    }
+
+    public static Node folder(double size, Color color) {
+        return wrapStroke("M3 6 H9 L11 8.5 H21 V19 H3 Z", size, color, 1.7);
+    }
+
+    public static Node pause(double size, Color color) {
+        return wrapFill("M6 4 H10 V20 H6 Z M14 4 H18 V20 H14 Z", size, color);
+    }
+
+    public static Node play(double size, Color color) {
+        return wrapFill("M6 4 L20 12 L6 20 Z", size, color);
+    }
+
+    public static Node close(double size, Color color) {
+        return wrapStroke("M6 6 L18 18 M18 6 L6 18", size, color, 1.9);
+    }
+
+    public static Node nasServer(double size, Color color) {
+        return wrapStroke("M3 4 H21 V10.5 H3 Z M3 13.5 H21 V20 H3 Z M6.5 7.25 H7.5 M14.5 7.25 H17.5 M6.5 16.75 H7.5 M14.5 16.75 H17.5",
+                size, color, 1.6);
+    }
+
+    public static Node clipboard(double size, Color color) {
+        return wrapStroke("M9 3 H15 V6 H9 Z M6 5 H5 V20 H19 V5 H18", size, color, 1.7);
+    }
+
+    public static Node spark(double size, Color color) {
+        return wrapStroke("M12 3 L14.5 9.5 L21 12 L14.5 14.5 L12 21 L9.5 14.5 L3 12 L9.5 9.5 Z", size, color, 1.6);
+    }
+
+    public static Node upload(double size, Color color) {
+        return wrapStroke("M12 16 L12 4 M7 9 L12 4 L17 9 M4 20 L20 20", size, color, 1.8);
+    }
+
+    public static Node refresh(double size, Color color) {
+        return wrapStroke("M20 11 A8 8 0 1 0 18.5 16.5 M20 5 V11 H14", size, color, 1.8);
+    }
+
+    public static Node dot(double size, Color color) {
+        Circle c = new Circle(size / 2.0, color);
+        StackPane wrap = new StackPane(c);
+        wrap.setPrefSize(size, size);
+        wrap.setMinSize(size, size);
+        wrap.setMaxSize(size, size);
+        return wrap;
+    }
+
+    private static Node wrapStroke(String svgContent, double size, Color color, double strokeWidth) {
+        SVGPath path = strokeIcon(svgContent, size, color, strokeWidth);
+        StackPane box = new StackPane(path);
+        box.setPrefSize(size, size);
+        box.setMinSize(size, size);
+        box.setMaxSize(size, size);
+        return box;
+    }
+
+    private static SVGPath strokeIcon(String svgContent, double size, Color color, double strokeWidth) {
+        SVGPath path = new SVGPath();
+        path.setContent(svgContent);
+        path.setFill(Color.TRANSPARENT);
+        path.setStroke(color);
+        path.setStrokeWidth(strokeWidth);
+        path.setStrokeLineCap(StrokeLineCap.ROUND);
+        path.setStrokeLineJoin(StrokeLineJoin.ROUND);
+        double scale = size / 24.0;
+        path.setScaleX(scale);
+        path.setScaleY(scale);
+        return path;
+    }
+
+    private static Node wrapFill(String svgContent, double size, Color color) {
+        SVGPath path = new SVGPath();
+        path.setContent(svgContent);
+        path.setFill(color);
+        path.setStroke(Color.TRANSPARENT);
+        double scale = size / 24.0;
+        path.setScaleX(scale);
+        path.setScaleY(scale);
+        StackPane box = new StackPane(path);
+        box.setPrefSize(size, size);
+        box.setMinSize(size, size);
+        box.setMaxSize(size, size);
+        return box;
+    }
+
+    /**
+     * Convenience wrapper to ensure custom icon graphics never distort layout bounds.
+     */
+    public static Region spacer(double width) {
+        Region r = new Region();
+        r.setMinWidth(width);
+        r.setPrefWidth(width);
+        return r;
     }
 }

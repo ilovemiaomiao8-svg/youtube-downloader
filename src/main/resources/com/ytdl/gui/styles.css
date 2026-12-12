@@ -1,0 +1,723 @@
+/* ==========================================================================
+   YTDL Studio · JavaFX 21 + AtlantaFX (PrimerDark) Custom Stylesheet
+   ========================================================================== */
+
+.root {
+    -fx-font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
+    -fx-font-size: 13px;
+    -fx-background-color: #0D1117;
+    -fx-text-fill: #E6EDF3;
+}
+
+/* Surface containers */
+.app-canvas {
+    -fx-background-color: #0D1117;
+}
+
+.app-sidebar {
+    -fx-background-color: #11161F;
+    -fx-border-color: transparent #222B3A transparent transparent;
+    -fx-border-width: 0 1 0 0;
+}
+
+.brand-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #F1F5F9;
+}
+
+.brand-subtitle {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #64748B;
+}
+
+.sidebar-section-label {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #64748B;
+    -fx-padding: 0 0 2 10;
+}
+
+.sidebar-dock {
+    -fx-border-color: #222B3A transparent transparent transparent;
+    -fx-border-width: 1 0 0 0;
+    -fx-padding: 14 14 16 14;
+}
+
+.page-hero {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #F8FAFC;
+}
+
+.page-subtitle {
+    -fx-font-size: 12px;
+    -fx-text-fill: #7D8BA1;
+}
+
+.section-heading {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #F1F5F9;
+}
+
+.muted-label {
+    -fx-font-size: 12px;
+    -fx-text-fill: #94A3B8;
+}
+
+.subtle-label {
+    -fx-font-size: 12px;
+    -fx-text-fill: #64748B;
+}
+
+.form-label {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #94A3B8;
+}
+
+.speed-readout {
+    -fx-font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #94A3B8;
+}
+
+.speed-readout-active {
+    -fx-text-fill: #22D3EE;
+}
+
+.mono-text {
+    -fx-font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 12px;
+}
+
+/* ==========================================================================
+   Sidebar Navigation Buttons
+   ========================================================================== */
+.nav-item {
+    -fx-background-color: transparent;
+    -fx-background-radius: 9px;
+    -fx-border-color: transparent;
+    -fx-border-radius: 9px;
+    -fx-padding: 8 12 8 12;
+    -fx-cursor: hand;
+    -fx-alignment: CENTER_LEFT;
+}
+
+.nav-item:hover {
+    -fx-background-color: #192130;
+}
+
+.nav-item .nav-label {
+    -fx-font-size: 13px;
+    -fx-text-fill: #94A3B8;
+}
+
+.nav-item:hover .nav-label {
+    -fx-text-fill: #E2E8F0;
+}
+
+.nav-item-active {
+    -fx-background-color: #1E2738;
+    -fx-border-color: #2D3B54;
+    -fx-border-width: 1px;
+}
+
+.nav-item-active:hover {
+    -fx-background-color: #222C40;
+}
+
+.nav-item-active .nav-label {
+    -fx-font-weight: bold;
+    -fx-text-fill: #F8FAFC;
+}
+
+.nav-indicator {
+    -fx-background-color: transparent;
+    -fx-background-radius: 2px;
+}
+
+.nav-item-active .nav-indicator {
+    -fx-background-color: linear-gradient(to bottom, #3B82F6, #6366F1);
+}
+
+.nav-badge {
+    -fx-background-color: #20293A;
+    -fx-text-fill: #94A3B8;
+    -fx-background-radius: 999px;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 1 7 1 7;
+}
+
+.nav-item-active .nav-badge {
+    -fx-background-color: #1A2D50;
+    -fx-text-fill: #93C5FD;
+}
+
+/* ==========================================================================
+   Cards & Elevated Surfaces
+   ========================================================================== */
+.surface-card {
+    -fx-background-color: #151B25;
+    -fx-background-radius: 12px;
+    -fx-border-color: #232C3D;
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+}
+
+.speed-card {
+    -fx-background-color: #0E131B;
+    -fx-background-radius: 10px;
+    -fx-border-color: #222B3A;
+    -fx-border-radius: 10px;
+    -fx-border-width: 1px;
+    -fx-padding: 10 12 10 12;
+}
+
+.composer-card {
+    -fx-background-color: #151B25;
+    -fx-background-radius: 14px;
+    -fx-border-color: #2A3548;
+    -fx-border-radius: 14px;
+    -fx-border-width: 1px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.28), 16, 0.1, 0, 4);
+}
+
+.composer-card-focused {
+    -fx-border-color: #4F7CFF;
+    -fx-effect: dropshadow(gaussian, rgba(59, 130, 246, 0.22), 18, 0.15, 0, 2);
+}
+
+.composer-input-row {
+    -fx-padding: 10 14 10 16;
+}
+
+.composer-input {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #F1F5F9;
+    -fx-prompt-text-fill: #64748B;
+    -fx-font-size: 13.5px;
+    -fx-padding: 6 4 6 2;
+    -fx-highlight-fill: #1D3B6E;
+    -fx-highlight-text-fill: #FFFFFF;
+}
+
+.composer-input:focused {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+
+.composer-options-bar {
+    -fx-background-color: #11161F;
+    -fx-background-radius: 0 0 13 13;
+    -fx-border-color: #222B3A transparent transparent transparent;
+    -fx-border-width: 1 0 0 0;
+    -fx-padding: 10 14 10 14;
+}
+
+.preview-card {
+    -fx-background-color: #141E30;
+    -fx-background-radius: 12px;
+    -fx-border-color: #2B416B;
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 14 16 14 16;
+}
+
+.notice-bar-amber {
+    -fx-background-color: #2A200E;
+    -fx-background-radius: 8px;
+    -fx-border-color: #5C4316;
+    -fx-border-radius: 8px;
+    -fx-border-width: 1px;
+    -fx-padding: 8 12 8 12;
+}
+
+.notice-bar-red {
+    -fx-background-color: #31141C;
+    -fx-background-radius: 8px;
+    -fx-border-color: #9F1239;
+    -fx-border-radius: 8px;
+    -fx-border-width: 1px;
+    -fx-padding: 10 14 10 14;
+}
+
+.task-card {
+    -fx-background-color: #151B25;
+    -fx-background-radius: 12px;
+    -fx-border-color: #232C3D;
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 14 16 14 16;
+}
+
+.task-card:hover {
+    -fx-background-color: #18202D;
+    -fx-border-color: #36445C;
+}
+
+.terminal-card {
+    -fx-background-color: #090C11;
+    -fx-background-radius: 12px;
+    -fx-border-color: #222B3A;
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 8;
+}
+
+.terminal-area,
+.terminal-area .content {
+    -fx-background-color: #090C11;
+    -fx-text-fill: #CBD5E1;
+    -fx-font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 12px;
+    -fx-border-color: transparent;
+}
+
+/* ==========================================================================
+   Modern Buttons & Interactive Chips
+   ========================================================================== */
+.button {
+    -fx-background-radius: 8px;
+    -fx-border-radius: 8px;
+    -fx-cursor: hand;
+    -fx-font-size: 12.5px;
+    -fx-padding: 6 13 6 13;
+}
+
+.btn-primary {
+    -fx-background-color: linear-gradient(to right, #3B82F6, #6366F1);
+    -fx-text-fill: #FFFFFF;
+    -fx-font-weight: bold;
+    -fx-border-color: transparent;
+    -fx-padding: 7 16 7 16;
+    -fx-effect: dropshadow(gaussian, rgba(59, 130, 246, 0.30), 10, 0.1, 0, 2);
+}
+
+.btn-primary:hover {
+    -fx-background-color: linear-gradient(to right, #2563EB, #4F46E5);
+    -fx-effect: dropshadow(gaussian, rgba(59, 130, 246, 0.42), 12, 0.15, 0, 3);
+}
+
+.btn-primary:pressed {
+    -fx-background-color: linear-gradient(to right, #1D4ED8, #4338CA);
+}
+
+.btn-primary:disabled {
+    -fx-opacity: 0.55;
+}
+
+.btn-secondary {
+    -fx-background-color: #1D2534;
+    -fx-text-fill: #E2E8F0;
+    -fx-font-weight: bold;
+    -fx-border-color: #303B50;
+    -fx-border-width: 1px;
+    -fx-padding: 6 13 6 13;
+}
+
+.btn-secondary:hover {
+    -fx-background-color: #263044;
+    -fx-border-color: #465672;
+    -fx-text-fill: #FFFFFF;
+}
+
+.btn-secondary:pressed {
+    -fx-background-color: #19202D;
+}
+
+.btn-ghost {
+    -fx-background-color: transparent;
+    -fx-text-fill: #94A3B8;
+    -fx-font-weight: bold;
+    -fx-border-color: transparent;
+    -fx-padding: 6 11 6 11;
+}
+
+.btn-ghost:hover {
+    -fx-background-color: #1D2534;
+    -fx-text-fill: #F1F5F9;
+}
+
+.btn-ghost:pressed {
+    -fx-background-color: #161D29;
+}
+
+.btn-danger-ghost {
+    -fx-background-color: transparent;
+    -fx-text-fill: #FDA4AF;
+    -fx-font-weight: bold;
+    -fx-border-color: transparent;
+    -fx-padding: 6 11 6 11;
+}
+
+.btn-danger-ghost:hover {
+    -fx-background-color: #381722;
+    -fx-text-fill: #FECDD3;
+}
+
+.btn-danger {
+    -fx-background-color: #E11D48;
+    -fx-text-fill: #FFFFFF;
+    -fx-font-weight: bold;
+    -fx-border-color: transparent;
+    -fx-padding: 7 16 7 16;
+}
+
+.btn-danger:hover {
+    -fx-background-color: #BE123C;
+}
+
+.btn-amber {
+    -fx-background-color: #2E2210;
+    -fx-text-fill: #FCD34D;
+    -fx-font-weight: bold;
+    -fx-border-color: #6B4E19;
+    -fx-border-width: 1px;
+}
+
+.btn-amber:hover {
+    -fx-background-color: #3D2E14;
+    -fx-border-color: #F59E0B;
+}
+
+.btn-sm {
+    -fx-font-size: 12px;
+    -fx-padding: 4 10 4 10;
+}
+
+/* Option chips (composer toolbar, breadcrumbs, sidebar pills) */
+.chip-btn {
+    -fx-background-color: #18202E;
+    -fx-text-fill: #CBD5E1;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-background-radius: 8px;
+    -fx-border-color: #2B364B;
+    -fx-border-radius: 8px;
+    -fx-border-width: 1px;
+    -fx-padding: 5 11 5 11;
+}
+
+.chip-btn:hover {
+    -fx-background-color: #212C3F;
+    -fx-border-color: #445573;
+    -fx-text-fill: #F8FAFC;
+}
+
+.chip-btn:pressed {
+    -fx-background-color: #151C28;
+}
+
+.chip-btn-blue {
+    -fx-background-color: #172745;
+    -fx-text-fill: #93C5FD;
+    -fx-border-color: #3B82F6;
+}
+
+.chip-btn-blue:hover {
+    -fx-background-color: #1E3259;
+    -fx-text-fill: #BFDBFE;
+}
+
+.chip-btn-cyan {
+    -fx-background-color: #0D2B36;
+    -fx-text-fill: #67E8F9;
+    -fx-border-color: #22D3EE;
+}
+
+.chip-btn-cyan:hover {
+    -fx-background-color: #123947;
+}
+
+.chip-btn-green {
+    -fx-background-color: #0E2B24;
+    -fx-text-fill: #6EE7B7;
+    -fx-border-color: #10B981;
+}
+
+.chip-btn-green:hover {
+    -fx-background-color: #133A31;
+}
+
+.chip-btn-amber {
+    -fx-background-color: #2E2210;
+    -fx-text-fill: #FCD34D;
+    -fx-border-color: #F59E0B;
+}
+
+.chip-btn-amber:hover {
+    -fx-background-color: #3F2F16;
+}
+
+.chip-btn-violet {
+    -fx-background-color: #1F1E3F;
+    -fx-text-fill: #A5B4FC;
+    -fx-border-color: #6366F1;
+}
+
+.chip-btn-violet:hover {
+    -fx-background-color: #292854;
+}
+
+.sidebar-pill {
+    -fx-background-color: #161D2A;
+    -fx-text-fill: #94A3B8;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-background-radius: 8px;
+    -fx-border-color: #242E40;
+    -fx-border-radius: 8px;
+    -fx-border-width: 1px;
+    -fx-padding: 6 10 6 10;
+    -fx-alignment: CENTER_LEFT;
+}
+
+.sidebar-pill:hover {
+    -fx-background-color: #1E2738;
+    -fx-border-color: #394863;
+    -fx-text-fill: #E2E8F0;
+}
+
+/* Segmented Tabs */
+.seg-tab {
+    -fx-background-color: #161D29;
+    -fx-text-fill: #94A3B8;
+    -fx-font-weight: bold;
+    -fx-border-color: #283244;
+    -fx-border-width: 1px;
+    -fx-background-radius: 8px;
+    -fx-border-radius: 8px;
+    -fx-padding: 7 15 7 15;
+}
+
+.seg-tab:hover {
+    -fx-background-color: #1E2738;
+    -fx-text-fill: #E2E8F0;
+}
+
+.seg-tab-active {
+    -fx-background-color: #18294A;
+    -fx-text-fill: #93C5FD;
+    -fx-border-color: #3B82F6;
+}
+
+/* ==========================================================================
+   Pill Badges
+   ========================================================================== */
+.pill {
+    -fx-background-radius: 999px;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2 9 2 9;
+}
+
+.pill-blue   { -fx-background-color: #172542; -fx-text-fill: #93C5FD; }
+.pill-violet { -fx-background-color: #1F1E3D; -fx-text-fill: #A5B4FC; }
+.pill-cyan   { -fx-background-color: #0D2B35; -fx-text-fill: #22D3EE; }
+.pill-green  { -fx-background-color: #0E2B25; -fx-text-fill: #6EE7B7; }
+.pill-amber  { -fx-background-color: #2E2210; -fx-text-fill: #FCD34D; }
+.pill-red    { -fx-background-color: #33161E; -fx-text-fill: #FDA4AF; }
+.pill-pink   { -fx-background-color: #331827; -fx-text-fill: #F9A8D4; }
+.pill-slate  { -fx-background-color: #1F2633; -fx-text-fill: #94A3B8; }
+
+/* ==========================================================================
+   Inputs, Combos, Spinners, CheckBoxes
+   ========================================================================== */
+.dark-field {
+    -fx-background-color: #0E131B;
+    -fx-text-fill: #F1F5F9;
+    -fx-prompt-text-fill: #64748B;
+    -fx-border-color: #293345;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+    -fx-padding: 7 11 7 11;
+}
+
+.dark-field:focused {
+    -fx-border-color: #4F7CFF;
+}
+
+.dark-combo {
+    -fx-background-color: #18202E;
+    -fx-border-color: #2B364B;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+    -fx-font-size: 12px;
+    -fx-padding: 1 4 1 4;
+}
+
+.dark-combo:hover {
+    -fx-background-color: #212C3F;
+    -fx-border-color: #445573;
+}
+
+.dark-combo .list-cell {
+    -fx-text-fill: #E2E8F0;
+    -fx-background-color: transparent;
+}
+
+.dark-combo-popup .list-view {
+    -fx-background-color: #151B25;
+    -fx-border-color: #303B50;
+}
+
+.check-box {
+    -fx-text-fill: #CBD5E1;
+    -fx-font-size: 12.5px;
+}
+
+/* ==========================================================================
+   Smooth Custom Progress Bar
+   ========================================================================== */
+.smooth-progress-track {
+    -fx-background-color: #222A39;
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-blue {
+    -fx-background-color: linear-gradient(to right, #3B82F6, #6366F1);
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-violet {
+    -fx-background-color: linear-gradient(to right, #6366F1, #22D3EE);
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-cyan {
+    -fx-background-color: linear-gradient(to right, #22D3EE, #10B981);
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-amber {
+    -fx-background-color: linear-gradient(to right, #F59E0B, #D97706);
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-green {
+    -fx-background-color: linear-gradient(to right, #10B981, #34D399);
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-red {
+    -fx-background-color: linear-gradient(to right, #F43F5E, #E11D48);
+    -fx-background-radius: 999px;
+}
+
+.smooth-progress-bar-muted {
+    -fx-background-color: linear-gradient(to right, #475569, #64748B);
+    -fx-background-radius: 999px;
+}
+
+/* ==========================================================================
+   Tables & ListViews
+   ========================================================================== */
+.dark-table {
+    -fx-background-color: #151B25;
+    -fx-control-inner-background: #151B25;
+    -fx-control-inner-background-alt: #121720;
+    -fx-table-cell-border-color: #1E2636;
+    -fx-border-color: #232C3D;
+    -fx-border-radius: 10px;
+    -fx-background-radius: 10px;
+    -fx-padding: 0;
+}
+
+.dark-table .column-header-background {
+    -fx-background-color: #11161F;
+    -fx-background-radius: 10 10 0 0;
+}
+
+.dark-table .column-header {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent #232C3D transparent;
+    -fx-size: 34px;
+}
+
+.dark-table .column-header .label {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #94A3B8;
+    -fx-alignment: CENTER_LEFT;
+}
+
+.dark-table .table-row-cell:selected {
+    -fx-background-color: #1A2D50;
+    -fx-text-fill: #F8FAFC;
+}
+
+.dark-table .table-row-cell:hover:filled:not(:selected) {
+    -fx-background-color: #1A2232;
+}
+
+.dark-list {
+    -fx-background-color: #151B25;
+    -fx-control-inner-background: #151B25;
+    -fx-border-color: #232C3D;
+    -fx-border-radius: 10px;
+    -fx-background-radius: 10px;
+}
+
+.dark-list .list-cell:selected {
+    -fx-background-color: #1A2D50;
+    -fx-text-fill: #93C5FD;
+}
+
+/* ==========================================================================
+   Sleek Thin ScrollPane & ScrollBars (Zero Light-Grey Track Artifacts)
+   ========================================================================== */
+.clean-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.clean-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.scroll-bar:vertical,
+.scroll-bar:horizontal {
+    -fx-background-color: transparent;
+    -fx-padding: 2;
+}
+
+.scroll-bar:vertical {
+    -fx-pref-width: 10px;
+}
+
+.scroll-bar:horizontal {
+    -fx-pref-height: 10px;
+}
+
+.scroll-bar .track {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+
+.scroll-bar .thumb {
+    -fx-background-color: #2B3548;
+    -fx-background-radius: 999px;
+}
+
+.scroll-bar .thumb:hover {
+    -fx-background-color: #3E4D68;
+}
+
+.scroll-bar .increment-button,
+.scroll-bar .decrement-button,
+.scroll-bar .increment-arrow,
+.scroll-bar .decrement-arrow {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+    -fx-shape: "";
+    -fx-pref-width: 0;
+    -fx-pref-height: 0;
+}

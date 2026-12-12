@@ -1,19 +1,23 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="youtube-downloader banner" width="100%" />
+<img src="docs/assets/banner.svg" alt="YTDL Studio banner" width="100%" />
 
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/Java-21+-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" />
-  <img src="https://img.shields.io/badge/Maven-3.9+-C71A36?style=for-the-badge&logo=apachemaven&logoColor=white" alt="Maven 3.9+" />
-  <img src="https://img.shields.io/badge/Version-1.1.0-FF1E4D?style=for-the-badge" alt="Version 1.1.0" />
-  <img src="https://img.shields.io/badge/Zero%20External%20Binaries-Pure%20Java%201080p60-06B6D4?style=for-the-badge" alt="Zero External Binaries" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-1E293B?style=for-the-badge" alt="Cross Platform" />
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-CN.md"><strong>简体中文</strong></a>
 </p>
 
 <p>
-  <a href="#terminal-preview"><strong>Terminal Preview</strong></a>
+  <img src="https://img.shields.io/badge/Java-21+-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" />
+  <img src="https://img.shields.io/badge/JavaFX%2021-AtlantaFX-3B82F6?style=for-the-badge" alt="JavaFX 21 + AtlantaFX" />
+  <img src="https://img.shields.io/badge/Version-1.1.0-FF1E4D?style=for-the-badge" alt="Version 1.1.0" />
+  <img src="https://img.shields.io/badge/Pure%20Java-1080p60%20MP4-06B6D4?style=for-the-badge" alt="Pure Java 1080p60 MP4" />
+  <img src="https://img.shields.io/badge/i18n-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-10B981?style=for-the-badge" alt="Bilingual EN / ZH" />
+</p>
+
+<p>
+  <a href="#desktop-gui-preview"><strong>Desktop Preview</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="#features"><strong>Features</strong></a>
   &nbsp;&middot;&nbsp;
@@ -30,13 +34,22 @@
 
 ---
 
-## Terminal Preview
+## Desktop GUI Preview
+
+Built with **JavaFX 21 + AtlantaFX (`PrimerDark`)**, YTDL Studio automatically detects your OS locale (English / Simplified Chinese) on startup and supports instant one-click language switching in the sidebar or Settings.
+
+<div align="center">
+  <img src="docs/assets/gui-preview-en.png" alt="YTDL Studio JavaFX Desktop Workspace (English)" width="96%" />
+</div>
+
+<details>
+<summary><strong>Terminal CLI Preview</strong></summary>
 
 <div align="center">
   <img src="docs/assets/terminal-demo.svg" alt="YouTube CLI Downloader Terminal Preview" width="96%" />
 </div>
 
-<br />
+</details>
 
 ---
 
@@ -45,32 +58,32 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#9889; Multi-Threaded Chunked Transfer</h3>
-      Splits adaptive media streams into parallel byte-range chunks (4 threads by default) to bypass single-stream rate throttling, with automatic per-chunk retries and <code>.part</code> temp-file safety.
+      <h3>&#127912; Modern JavaFX + AtlantaFX Studio</h3>
+      Clean dark workspace powered by JavaFX 21 &amp; AtlantaFX <code>PrimerDark</code>, responsive non-overlapping action bar, drag-and-drop <code>.torrent</code> / <code>.txt</code> batch import, and automatic English / Simplified Chinese i18n.
     </td>
     <td width="50%" valign="top">
-      <h3>&#127916; Pure-Java 1080p60 MP4 Muxing</h3>
-      Bundles <code>org.mp4parser</code> to losslessly combine H.264 video and AAC audio streams into a standard playable <code>.mp4</code> — <strong>no yt-dlp or FFmpeg required</strong> out of the box.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>&#128737;&#65039; Resilient InnerTube Extraction</h3>
-      Automatically provisions <code>visitorData</code>, runs a 1 KB tail-range probe to detect mid-stream HTTP 403 cutoffs early, and falls back across <code>VISIONOS</code>, <code>ANDROID</code>, <code>IOS</code>, and <code>ANDROID_VR</code>.
-    </td>
-    <td width="50%" valign="top">
-      <h3>&#128187; Direct &amp; Interactive CLI Modes</h3>
-      Run one-liner commands for automation, or launch with no arguments (or double-click <code>ytdl.bat</code>) for an interactive prompt with guided quality selection.
+      <h3>&#127916; YouTube &amp; Bilibili (Pure-Java 1080p60)</h3>
+      Resilient YouTube InnerTube extraction with 403 tail-range probing + Bilibili DASH with in-app QR code sign-in. Bundles <code>org.mp4parser</code> to mux H.264 + AAC into MP4 with <strong>no yt-dlp or FFmpeg required</strong> (optional FFmpeg unlocks 4K VP9/AV1).
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#127760; Automatic Proxy Detection</h3>
-      Detects <code>HTTPS_PROXY</code> / <code>HTTP_PROXY</code> / <code>ALL_PROXY</code> environment variables and Windows system proxy settings automatically, with <code>--proxy</code> and <code>--no-proxy</code> overrides.
+      <h3>&#9889; Multi-Threaded HTTP Direct Downloads</h3>
+      Parallel range-chunked transfer with persistent <code>.part.meta</code> resume checkpoints, expired link (HTTP 403) seamless URL refresh, SHA-256 / MD5 checksum verification, global rate limits &amp; one-click Snail Mode, and SSRF protection.
     </td>
     <td width="50%" valign="top">
-      <h3>&#128279; Universal YouTube URL Support</h3>
-      Accepts standard watch URLs, <code>youtu.be</code> short links, Shorts, embeds, live URLs, YouTube Music links, and bare 11-character video IDs.
+      <h3>&#127760; Embedded BitTorrent Engine &amp; Search</h3>
+      Integrated <code>libtorrent4j</code> engine supporting Magnet URIs, InfoHash, and local <code>.torrent</code> files with selective file picking, upload caps, SSD disk-write protection, and parallel multi-indexer torrent search.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>&#128421;&#65039; Synology NAS Integration</h3>
+      Native DSM Web API &amp; WebDAV support with encrypted credential storage, TOFU TLS certificate pinning, 2FA/OTP login, remote file browser + multi-threaded pull, auto-upload after download, SMB local staging, and Download Station remote offloading.
+    </td>
+    <td width="50%" valign="top">
+      <h3>&#128187; Desktop GUI + Direct &amp; Interactive CLI</h3>
+      Launch the full desktop workbench via <code>ytdl-gui.bat</code> (or <code>--gui</code>), run one-liner automation commands via <code>ytdl.bat</code>, or use the interactive terminal shell — all packaged into one executable Fat JAR.
     </td>
   </tr>
 </table>
@@ -104,51 +117,46 @@
 mvn clean package
 ```
 
-This generates a self-contained executable JAR at `target/youtube-downloader-1.1.0.jar`.
+This builds a self-contained executable JAR at `target/youtube-downloader-1.1.0.jar`.
 
-### 2. Interactive Mode
-
-Launch without arguments (or double-click `ytdl.bat` on Windows):
+### 2. Launch the Desktop GUI (JavaFX + AtlantaFX)
 
 ```bat
-.\ytdl.bat
+:: Windows launcher (auto-builds if JAR is missing)
+.\ytdl-gui.bat
+
+:: Or directly via java -jar (auto-detects OS language; override with -Dytdl.lang=en or -Dytdl.lang=zh)
+java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-downloader-1.1.0.jar --gui
 ```
 
-Paste any YouTube URL, press **Enter** for the highest-quality MP4 (or pick another preset), and save directly into `./downloads`.
-
-### 3. Direct CLI Mode
+### 3. Direct & Interactive CLI Mode
 
 ```bat
-:: Download best compatible MP4 to ./downloads
+:: Interactive CLI shell
+.\ytdl.bat
+
+:: Download best compatible YouTube or Bilibili MP4 to ./downloads
 .\ytdl.bat "https://www.youtube.com/watch?v=xxxx"
+.\ytdl.bat "https://www.bilibili.com/video/BV1xxxxxxxxx" -q 1080p
 
-:: Download 1080p Full HD MP4 into a custom directory
-.\ytdl.bat "https://youtu.be/xxxx" -q 1080p -o D:\Videos
+:: Multi-threaded resumable HTTP direct download with checksum verification
+.\ytdl.bat "https://example.com/archive.iso" -t 8 --checksum sha256:...
 
-:: Download audio only (M4A)
-.\ytdl.bat "https://www.youtube.com/watch?v=xxxx" -q audio
+:: Download Magnet / .torrent or search public torrent indexers
+.\ytdl.bat "magnet:?xt=urn:btih:..."
+.\ytdl.bat --search "ubuntu 24.04"
 
-:: Fast progressive download (single stream, no muxing)
-.\ytdl.bat "https://www.youtube.com/watch?v=xxxx" -q progressive
-
-:: Inspect video metadata and all available itags without downloading
+:: Inspect all formats without downloading & mux custom streams
 .\ytdl.bat "https://www.youtube.com/watch?v=xxxx" -F
-
-:: Download and mux specific video + audio itags
 .\ytdl.bat "https://www.youtube.com/watch?v=xxxx" -f 137+140
 
-:: Override proxy and download thread count
-.\ytdl.bat "https://www.youtube.com/watch?v=xxxx" --proxy http://127.0.0.1:7897 -t 6
+:: Push link to Synology Download Station or auto-upload after download
+.\ytdl.bat "https://www.youtube.com/watch?v=xxxx" --nas-upload --nas-dir /video
+.\ytdl.bat "magnet:?xt=urn:btih:..." --nas-push --nas-dir /downloads
 ```
 
 > [!TIP]
-> On Windows CMD or PowerShell, wrap URLs containing `&` (such as `?v=xxxx&list=yyyy`) in double quotes. When using interactive mode, paste the URL directly without quotes.
-
-### 4. Run Directly via `java -jar`
-
-```bash
-java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-downloader-1.1.0.jar "https://www.youtube.com/watch?v=xxxx"
-```
+> On Windows CMD or PowerShell, wrap URLs containing `&` (such as `?v=xxxx&list=yyyy`) in double quotes.
 
 ---
 
@@ -156,18 +164,15 @@ java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-
 
 ```mermaid
 flowchart LR
-    A["YouTube URL / ID"] --> B["UrlParser"]
-    B --> C["InnerTubeClient\n(VISIONOS -> ANDROID -> IOS)"]
-    C --> D{"Tail-Range\n403 Probe"}
-    D -- "HTTP 403\n(Rotate Client)" --> C
-    D -- "HTTP 200 OK" --> E["FormatSelector\n(Quality / itag Plan)"]
-    E --> F["ChunkedDownloader\n(Multi-Threaded Range + Retry)"]
-    F --> G{"Mux Required?"}
-    G -- "Progressive / Audio" --> I["Final Media File\n(.mp4 / .m4a)"]
-    G -- "H.264 + AAC" --> H1["PureJavaMp4Muxer\n(org.mp4parser)"]
-    G -- "VP9 / AV1 / 4K" --> H2["FfmpegMuxer\n(Lossless -c copy)"]
-    H1 --> I
-    H2 --> I
+    A["URL / Magnet / .torrent / .txt"] --> B["InputClassifier"]
+    B --> C1["YouTube InnerTube\n& Bilibili DASH"]
+    B --> C2["Direct HTTP Engine\n(Chunked + Resume)"]
+    B --> C3["Embedded BitTorrent\n(libtorrent4j)"]
+    C1 --> D["Muxer\n(Pure-Java MP4 / FFmpeg)"]
+    C2 --> E["Local Storage /\nSMB Staging Pipeline"]
+    C3 --> E
+    D --> E
+    E --> F["Synology NAS\n(DSM API / WebDAV / Download Station)"]
 ```
 
 ---
@@ -176,19 +181,22 @@ flowchart LR
 
 | Option | Description | Default |
 | --- | --- | --- |
-| `-o, --output <path>` | Output directory or explicit file path (e.g. `D:\Videos\clip.mp4`) | `./downloads` |
+| `--gui` | Launch the JavaFX + AtlantaFX desktop studio | Auto when double-clicked |
+| `-o, --output <path>` | Output directory or explicit file path | `./downloads` |
 | `-q, --quality <preset>` | `best`, `2160p`/`4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `progressive`, `audio` | `best` |
-| `-F, --list-formats, -i` | Print video metadata and all available formats without downloading | `false` |
-| `-f, --format <itag\|v+a>` | Download a specific single itag (e.g. `18`) or muxed pair (e.g. `137+140`) | Auto |
+| `-F, --list-formats, -i` | Inspect video/file metadata & formats without downloading | `false` |
+| `-f, --format <itag\|v+a>` | Download a specific single itag or muxed `video+audio` pair | Auto |
 | `-t, --threads <1-16>` | Concurrent chunk download threads | `4` |
-| `--proxy <url>` | Manual proxy URL (`http://`, `socks5://`, optional `user:pass@`) | Auto-detected |
-| `--no-proxy` | Disable environment and system proxy detection | `false` |
-| `--cookies <file>` | Netscape `cookies.txt` file for login/age-restricted videos | None |
+| `--direct` | Force HTTP direct file download mode | `false` |
+| `--limit-rate <rate>` | Bandwidth cap (e.g. `5M`, `512K`, `2MB/s`) | Unlimited |
+| `--checksum <algo:hex>` | Verify file hash (`sha256:...` or `md5:...`) | None |
+| `-s, --search <query>` | Search public torrent indexers from CLI | - |
+| `--proxy <url>` / `--no-proxy` | Manual proxy (`http://`, `socks5://`) or direct connection | Auto-detected |
+| `--cookies <file>` | Netscape `cookies.txt` file | None |
 | `--ffmpeg <path>` | Custom `ffmpeg` executable path (optional) | Auto-detected |
-| `--overwrite` | Overwrite existing file instead of auto-numbering `Title (1).mp4` | `false` |
-| `--verbose` | Print detailed debug logs (proxy, InnerTube clients, probes) | `false` |
-| `-h, --help` | Show help message | - |
-| `-v, --version` | Show version information | - |
+| `--nas-upload` / `--nas-push` | Auto-upload to Synology NAS or push to Download Station | `false` |
+| `--overwrite` | Overwrite existing file instead of auto-numbering | `false` |
+| `-h, --help` / `-v, --version` | Show help or version info | - |
 
 ---
 
@@ -199,47 +207,31 @@ flowchart LR
 
 ```text
 youtube-downloader/
-├── pom.xml                                  # Maven build config (Java 21 + Shade Fat JAR)
-├── ytdl.bat                                 # Windows CMD launcher script
-├── ytdl.ps1                                 # Windows PowerShell launcher script
+├── pom.xml                                  # Maven config (Java 21 + JavaFX 21 + AtlantaFX + Shade Fat JAR)
+├── ytdl-gui.bat                             # Windows Desktop GUI launcher
+├── ytdl.bat / ytdl.ps1                      # Windows CLI launchers
 ├── build.bat                                # One-click build and test script
-├── README.md                                # Project documentation
-├── docs/
-│   └── assets/
-│       ├── banner.svg                       # Custom dark cyber hero banner
-│       └── terminal-demo.svg                # CLI session showcase card
+├── README.md / README.zh-CN.md              # Bilingual documentation (English / Simplified Chinese)
+├── docs/assets/                             # Banners & UI previews
 └── src/
-    ├── main/java/com/ytdl/
-    │   ├── Main.java                        # CLI entry point
-    │   ├── DownloadService.java             # Download and muxing orchestration
-    │   ├── cli/
-    │   │   ├── CliOptions.java              # Parsed CLI options model
-    │   │   ├── CliParser.java               # CLI argument parser and help text
-    │   │   ├── FormatTablePrinter.java      # Video summary and format table renderer
-    │   │   ├── InteractiveShell.java        # Interactive CLI prompt loop
-    │   │   └── ProgressBar.java             # Single-line real-time progress bar
-    │   ├── download/
-    │   │   ├── ChunkedDownloader.java       # Multi-threaded range-chunked downloader
-    │   │   └── ProgressListener.java        # Progress callback interface
-    │   ├── mux/
-    │   │   ├── MediaMuxer.java              # Media muxer abstraction
-    │   │   ├── PureJavaMp4Muxer.java        # Pure-Java MP4 muxer (org.mp4parser)
-    │   │   └── FfmpegMuxer.java             # Optional FFmpeg lossless stream-copy muxer
-    │   ├── net/
-    │   │   ├── CookieLoader.java            # Netscape cookies.txt parser
-    │   │   ├── HttpHelper.java              # Proxy- and redirect-aware HTTP client
-    │   │   └── ProxyConfig.java             # Proxy resolver and Windows registry detector
-    │   ├── util/
-    │   │   ├── FilenameSanitizer.java       # Cross-platform safe filename sanitizer
-    │   │   └── FormatUtils.java             # Size, speed, duration, and count formatters
-    │   └── youtube/
-    │       ├── ClientProfile.java           # YouTube InnerTube client profiles
-    │       ├── FormatSelector.java          # Smart quality and format selection logic
-    │       ├── InnerTubeClient.java         # InnerTube API client with fallback & probing
-    │       ├── StreamFormat.java            # Media stream representation
-    │       ├── UrlParser.java               # YouTube URL and video ID extractor
-    │       └── VideoInfo.java               # Video metadata model
-    └── test/java/com/ytdl/                  # JUnit 4 unit test suite (28 tests)
+    ├── main/
+    │   ├── java/com/ytdl/
+    │   │   ├── Main.java                    # Unified CLI & GUI entry point
+    │   │   ├── DownloadService.java         # Video extraction, download & mux orchestration
+    │   │   ├── bilibili/                    # Bilibili WBI signer, DASH client & QR sign-in
+    │   │   ├── bt/                          # libtorrent4j engine, config & multi-indexer search
+    │   │   ├── cli/                         # CLI parser, interactive shell & progress printers
+    │   │   ├── download/                    # Multi-threaded chunked engine, resume & rate limiter
+    │   │   ├── gui/                         # JavaFX 21 + AtlantaFX workspace, dialogs & I18n engine
+    │   │   ├── mux/                         # Pure-Java MP4 muxer (mp4parser) & FFmpeg muxer
+    │   │   ├── nas/                         # Synology DSM API, WebDAV, TLS TOFU & SMB staging
+    │   │   ├── net/                         # Proxy detector, HTTP helper, input classifier
+    │   │   ├── util/                        # Filename sanitizer & formatters
+    │   │   └── youtube/                     # InnerTube client profiles, probing & format selector
+    │   └── resources/com/ytdl/gui/
+    │       ├── styles.css                   # Custom AtlantaFX PrimerDark stylesheet
+    │       └── i18n/                        # messages_en_US.properties & messages_zh_CN.properties
+    └── test/java/com/ytdl/                  # Comprehensive JUnit test suite (150+ tests)
 ```
 
 </details>
@@ -251,6 +243,6 @@ youtube-downloader/
 mvn test
 ```
 
-Covers URL parsing, filename sanitization, proxy auto-detection, CLI flag parsing, InnerTube client profile payloads, format selection, and local HTTP multi-threaded chunked download retry & byte-integrity verification.
+Covers URL parsing, Bilibili WBI signing, BitTorrent config/search, chunked HTTP download & resume, checksum & rate limiting, Synology DSM/WebDAV mock servers, TLS pinning, SMB staging recovery, and EN/ZH i18n bundle parity.
 
 </details>

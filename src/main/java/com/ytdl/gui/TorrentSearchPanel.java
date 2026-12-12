@@ -3,45 +3,42 @@ package com.ytdl.gui;
 import com.ytdl.bt.search.TorrentSearchResult;
 import com.ytdl.bt.search.TorrentSearchService;
 import com.ytdl.util.FormatUtils;
+import javafx.application.Platform;
+import javafx.beans.property.SimpleStringProperty;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.SelectionMode;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.stage.Window;
 
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JComboBox;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTable;
-import javax.swing.ListSelectionModel;
-import javax.swing.SwingUtilities;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.DefaultTableModel;
-import java.awt.BorderLayout;
-import java.awt.Color;
-import java.awt.Component;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.Insets;
-import java.awt.Toolkit;
-import java.awt.datatransfer.StringSelection;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * Dedicated dark-themed Torrent Search page embedded in YTDL Studio,
- * querying multiple public torrent indexers in parallel through the global proxy.
+ * Dedicated bilingual JavaFX + AtlantaFX Torrent Search page embedded in YTDL Studio.
  */
-public final class TorrentSearchPanel extends JPanel {
+public final class TorrentSearchPanel extends VBox {
 
-    private static final String[] CATEGORY_LABELS = {"全部分类", "视频 / 影视", "动漫", "音频 / 音乐", "软件"};
     private static final String[] CATEGORY_VALUES = {"ALL", "VIDEO", "ANIME", "AUDIO", "SOFTWARE"};
-
-    private static final String[] SORT_LABELS = {"做种数优先", "体积从大到小", "体积从小到大", "最新发布优先"};
     private static final TorrentSearchService.SortOrder[] SORT_VALUES = {
             TorrentSearchService.SortOrder.SEEDERS,
             TorrentSearchService.SortOrder.SIZE_DESC,
@@ -54,264 +51,211 @@ public final class TorrentSearchPanel extends JPanel {
     private final Consumer<TorrentSearchResult> onParseTorrent;
     private final Consumer<String> onLog;
 
-    private final Theme.PlaceholderTextField searchField;
-    private final JComboBox<String> categoryCombo;
-    private final JComboBox<String> sortCombo;
-    private final Theme.ModernButton searchBtn;
-    private final JPanel statusBarPanel;
-    private final JLabel statusSummaryLabel;
+    private final TextField searchField;
+    private final ComboBox<String> categoryCombo;
+    private final ComboBox<String> sortCombo;
+    private final Button searchBtn;
+    private final FlowPane statusBarPane;
+    private final Label statusSummaryLabel;
 
-    private final DefaultTableModel tableModel;
-    private final JTable resultsTable;
-    private final List<TorrentSearchResult> currentResults = new ArrayList<TorrentSearchResult>();
+    private final ObservableList<TorrentSearchResult> tableItems = FXCollections.observableArrayList();
+    private final TableView<TorrentSearchResult> resultsTable;
+    private final List<TorrentSearchResult> currentResults = new ArrayList<>();
 
     public TorrentSearchPanel(GuiConfig config,
                               Consumer<TorrentSearchResult> onQuickDownload,
                               Consumer<TorrentSearchResult> onParseTorrent,
                               Consumer<String> onLog) {
+        super(14);
         this.config = config;
         this.onQuickDownload = onQuickDownload;
         this.onParseTorrent = onParseTorrent;
         this.onLog = onLog;
 
-        setLayout(new BorderLayout(0, 14));
-        setBackground(Theme.BG_CANVAS);
-        setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
+        getStyleClass().add("app-canvas");
+        setPadding(new Insets(22, 28, 20, 28));
 
-        // ------------------------------------------------------------------
-        // Top Header + Search Bar Card
-        // ------------------------------------------------------------------
-        JPanel topStack = new JPanel();
-        topStack.setLayout(new BoxLayout(topStack, BoxLayout.Y_AXIS));
-        topStack.setOpaque(false);
+        VBox titleStack = new VBox(4);
+        Label title = new Label(I18n.t("search.heading"));
+        title.getStyleClass().add("page-hero");
+        Label subtitle = new Label(I18n.t("search.subtitle"));
+        subtitle.getStyleClass().add("page-subtitle");
+        titleStack.getChildren().addAll(title, subtitle);
 
-        JPanel header = new JPanel(new BorderLayout());
-        header.setOpaque(false);
-        header.setAlignmentX(Component.LEFT_ALIGNMENT);
+        HBox searchCard = new HBox(10);
+        searchCard.getStyleClass().add("surface-card");
+        searchCard.setAlignment(Pos.CENTER_LEFT);
+        searchCard.setPadding(new Insets(10, 14, 10, 14));
 
-        JPanel titleStack = new JPanel();
-        titleStack.setLayout(new BoxLayout(titleStack, BoxLayout.Y_AXIS));
-        titleStack.setOpaque(false);
+        searchField = new TextField();
+        searchField.setPromptText(I18n.t("search.placeholder"));
+        searchField.getStyleClass().add("composer-input");
+        searchField.setOnAction(e -> triggerSearch());
+        HBox.setHgrow(searchField, Priority.ALWAYS);
 
-        JLabel title = new JLabel("种子搜索");
-        title.setFont(Theme.FONT_HERO);
-        title.setForeground(Theme.TEXT_PRIMARY);
+        categoryCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("search.cat.all"),
+                I18n.t("search.cat.video"),
+                I18n.t("search.cat.anime"),
+                I18n.t("search.cat.audio"),
+                I18n.t("search.cat.software")
+        ));
+        categoryCombo.getSelectionModel().select(0);
+        categoryCombo.getStyleClass().add("dark-combo");
+        categoryCombo.setPrefWidth(132);
 
-        JLabel subtitle = new JLabel("并行检索 Apibay / Nyaa / SolidTorrents / YTS 公开源（自动复用全局代理，结果按 InfoHash 去重）");
-        subtitle.setFont(Theme.FONT_SMALL);
-        subtitle.setForeground(Theme.TEXT_MUTED);
+        sortCombo = new ComboBox<>(FXCollections.observableArrayList(
+                I18n.t("search.sort.seeders"),
+                I18n.t("search.sort.size_desc"),
+                I18n.t("search.sort.size_asc"),
+                I18n.t("search.sort.recent")
+        ));
+        sortCombo.getSelectionModel().select(0);
+        sortCombo.getStyleClass().add("dark-combo");
+        sortCombo.setPrefWidth(138);
+        sortCombo.setOnAction(e -> reSortCurrentResults());
 
-        titleStack.add(title);
-        titleStack.add(Box.createVerticalStrut(4));
-        titleStack.add(subtitle);
-        header.add(titleStack, BorderLayout.WEST);
+        searchBtn = Theme.primaryButton(I18n.t("search.btn"));
+        searchBtn.setGraphic(Icons.search(13, Color.WHITE));
+        searchBtn.setGraphicTextGap(6);
+        searchBtn.setOnAction(e -> triggerSearch());
 
-        topStack.add(header);
-        topStack.add(Box.createVerticalStrut(14));
+        searchCard.getChildren().addAll(searchField, categoryCombo, sortCombo, searchBtn);
 
-        // Search composer card
-        Theme.RoundedCardPanel searchCard = new Theme.RoundedCardPanel(12);
-        searchCard.setBackground(Theme.BG_CARD);
-        searchCard.setBorderColor(Theme.BORDER_DEFAULT);
-        searchCard.setLayout(new BorderLayout(10, 0));
-        searchCard.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
-        searchCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        searchCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        statusBarPane = new FlowPane(8, 6);
+        statusBarPane.setAlignment(Pos.CENTER_LEFT);
+        statusSummaryLabel = new Label(I18n.t("search.status.ready"));
+        statusSummaryLabel.getStyleClass().add("subtle-label");
+        statusBarPane.getChildren().add(statusSummaryLabel);
 
-        searchField = new Theme.PlaceholderTextField("输入电影、剧集、动漫、开源镜像或软件关键词，按 Enter 搜索...");
-        searchField.setFont(Theme.FONT_BODY);
-        searchField.setForeground(Theme.TEXT_PRIMARY);
-        searchField.setBackground(Theme.BG_CARD);
-        searchField.setCaretColor(Theme.ACCENT_BLUE);
-        searchField.setOpaque(false);
-        searchField.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 8));
-        searchField.addActionListener(e -> triggerSearch());
+        resultsTable = new TableView<>(tableItems);
+        resultsTable.getStyleClass().add("dark-table");
+        resultsTable.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
+        resultsTable.setPlaceholder(new Label(I18n.t("search.table.empty")));
+        resultsTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        VBox.setVgrow(resultsTable, Priority.ALWAYS);
 
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        controls.setOpaque(false);
-
-        categoryCombo = new JComboBox<String>(CATEGORY_LABELS);
-        Theme.styleDarkComboBox(categoryCombo);
-        categoryCombo.setPreferredSize(new Dimension(112, 32));
-
-        sortCombo = new JComboBox<String>(SORT_LABELS);
-        Theme.styleDarkComboBox(sortCombo);
-        sortCombo.setPreferredSize(new Dimension(118, 32));
-        sortCombo.addActionListener(e -> reSortCurrentResults());
-
-        searchBtn = Theme.ModernButton.primary("搜索种子");
-        searchBtn.setIcon(Icons.search(13, Color.WHITE));
-        searchBtn.setIconTextGap(6);
-        searchBtn.setMargin(new Insets(6, 14, 6, 14));
-        searchBtn.addActionListener(e -> triggerSearch());
-
-        controls.add(categoryCombo);
-        controls.add(sortCombo);
-        controls.add(searchBtn);
-
-        searchCard.add(searchField, BorderLayout.CENTER);
-        searchCard.add(controls, BorderLayout.EAST);
-        topStack.add(searchCard);
-        topStack.add(Box.createVerticalStrut(10));
-
-        // Provider status strip
-        statusBarPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
-        statusBarPanel.setOpaque(false);
-        statusBarPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        statusSummaryLabel = new JLabel("就绪 · 输入关键词开始聚合搜索");
-        statusSummaryLabel.setFont(Theme.FONT_SMALL);
-        statusSummaryLabel.setForeground(Theme.TEXT_MUTED);
-        statusBarPanel.add(statusSummaryLabel);
-        topStack.add(statusBarPanel);
-
-        add(topStack, BorderLayout.NORTH);
-
-        // ------------------------------------------------------------------
-        // Center: Results Table
-        // ------------------------------------------------------------------
-        String[] cols = {"种子标题", "体积", "做种", "下载中", "分类", "来源", "日期"};
-        tableModel = new DefaultTableModel(cols, 0) {
+        TableColumn<TorrentSearchResult, String> titleCol = new TableColumn<>(I18n.t("search.col.title"));
+        titleCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getTitle()));
+        titleCol.setPrefWidth(390);
+        titleCol.setCellFactory(col -> new TableCell<TorrentSearchResult, String>() {
             @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
-            }
-        };
-
-        resultsTable = new JTable(tableModel);
-        resultsTable.setRowHeight(32);
-        resultsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        resultsTable.setBackground(Theme.BG_CARD);
-        resultsTable.setForeground(Theme.TEXT_PRIMARY);
-        resultsTable.setSelectionBackground(Theme.PILL_BLUE_BG);
-        resultsTable.setSelectionForeground(Theme.PILL_BLUE_FG);
-        resultsTable.setGridColor(Theme.BORDER_SUBTLE);
-        resultsTable.setShowVerticalLines(false);
-        resultsTable.setIntercellSpacing(new Dimension(0, 1));
-        resultsTable.getTableHeader().setReorderingAllowed(false);
-        resultsTable.getTableHeader().setBackground(Theme.BG_SIDEBAR);
-        resultsTable.getTableHeader().setForeground(Theme.TEXT_SECONDARY);
-        resultsTable.getTableHeader().setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_DEFAULT));
-        resultsTable.getTableHeader().setPreferredSize(new Dimension(0, 34));
-
-        resultsTable.getColumnModel().getColumn(0).setPreferredWidth(410);
-        resultsTable.getColumnModel().getColumn(1).setPreferredWidth(84);
-        resultsTable.getColumnModel().getColumn(2).setPreferredWidth(64);
-        resultsTable.getColumnModel().getColumn(3).setPreferredWidth(64);
-        resultsTable.getColumnModel().getColumn(4).setPreferredWidth(88);
-        resultsTable.getColumnModel().getColumn(5).setPreferredWidth(92);
-        resultsTable.getColumnModel().getColumn(6).setPreferredWidth(88);
-
-        DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer() {
-            @Override
-            public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected,
-                                                           boolean hasFocus, int row, int column) {
-                JLabel lbl = (JLabel) super.getTableCellRendererComponent(t, value, isSelected, false, row, column);
-                lbl.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-                if (!isSelected) {
-                    lbl.setBackground(row % 2 == 0 ? Theme.BG_CARD : new Color(0x14, 0x19, 0x21));
-                    if (column == 2) {
-                        lbl.setForeground(Theme.PILL_GREEN_FG);
-                    } else if (column == 5) {
-                        lbl.setForeground(Theme.PILL_VIOLET_FG);
-                    } else if (column == 1 || column == 3 || column == 4 || column == 6) {
-                        lbl.setForeground(Theme.TEXT_SECONDARY);
-                    } else {
-                        lbl.setForeground(Theme.TEXT_PRIMARY);
-                    }
-                }
-                if (column == 0 && value != null) {
-                    lbl.setToolTipText(value.toString());
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setTooltip(null);
                 } else {
-                    lbl.setToolTipText(null);
-                }
-                return lbl;
-            }
-        };
-        for (int i = 0; i < resultsTable.getColumnCount(); i++) {
-            resultsTable.getColumnModel().getColumn(i).setCellRenderer(cellRenderer);
-        }
-
-        resultsTable.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2 && resultsTable.getSelectedRow() >= 0) {
-                    downloadSelected();
+                    setText(item);
+                    setTextFill(Theme.TEXT_PRIMARY);
+                    setTooltip(new Tooltip(item));
                 }
             }
         });
 
-        Theme.RoundedCardPanel tableCard = new Theme.RoundedCardPanel(12);
-        tableCard.setLayout(new BorderLayout());
-        tableCard.setBorder(BorderFactory.createEmptyBorder(1, 1, 1, 1));
-        JScrollPane scroll = new JScrollPane(resultsTable);
-        Theme.styleDarkScrollPane(scroll, Theme.BG_CARD);
-        tableCard.add(scroll, BorderLayout.CENTER);
-        add(tableCard, BorderLayout.CENTER);
+        TableColumn<TorrentSearchResult, String> sizeCol = new TableColumn<>(I18n.t("search.col.size"));
+        sizeCol.setCellValueFactory(c -> new SimpleStringProperty(FormatUtils.formatBytes(c.getValue().getSizeBytes())));
+        sizeCol.setPrefWidth(88);
 
-        // ------------------------------------------------------------------
-        // Bottom Action Strip
-        // ------------------------------------------------------------------
-        JPanel footer = new JPanel(new BorderLayout());
-        footer.setOpaque(false);
+        TableColumn<TorrentSearchResult, String> seedCol = new TableColumn<>(I18n.t("search.col.seeders"));
+        seedCol.setCellValueFactory(c -> new SimpleStringProperty(String.valueOf(c.getValue().getSeeders())));
+        seedCol.setPrefWidth(66);
+        seedCol.setCellFactory(col -> new TableCell<TorrentSearchResult, String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty ? null : item);
+                setTextFill(Theme.PILL_GREEN_FG);
+            }
+        });
 
-        JLabel hintLabel = new JLabel("提示：双击任意结果可直接加入 BT 下载队列，或点击「解析选文件」预览种子内文件");
-        hintLabel.setFont(Theme.FONT_SMALL);
-        hintLabel.setForeground(Theme.TEXT_MUTED);
+        TableColumn<TorrentSearchResult, String> leechCol = new TableColumn<>(I18n.t("search.col.leechers"));
+        leechCol.setCellValueFactory(c -> new SimpleStringProperty(String.valueOf(c.getValue().getLeechers())));
+        leechCol.setPrefWidth(66);
 
-        JPanel actionBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        actionBtns.setOpaque(false);
+        TableColumn<TorrentSearchResult, String> catCol = new TableColumn<>(I18n.t("search.col.category"));
+        catCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getCategory()));
+        catCol.setPrefWidth(88);
 
-        Theme.ModernButton copyMagnetBtn = Theme.ModernButton.ghost("复制磁力链接");
-        copyMagnetBtn.addActionListener(e -> copySelectedMagnet());
+        TableColumn<TorrentSearchResult, String> srcCol = new TableColumn<>(I18n.t("search.col.source"));
+        srcCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getSource()));
+        srcCol.setPrefWidth(92);
+        srcCol.setCellFactory(col -> new TableCell<TorrentSearchResult, String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty ? null : item);
+                setTextFill(Theme.PILL_VIOLET_FG);
+            }
+        });
 
-        Theme.ModernButton parseBtn = Theme.ModernButton.secondary("解析选文件");
-        parseBtn.addActionListener(e -> parseSelected());
+        TableColumn<TorrentSearchResult, String> dateCol = new TableColumn<>(I18n.t("search.col.date"));
+        dateCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().getPublishedDate()));
+        dateCol.setPrefWidth(92);
 
-        Theme.ModernButton dlBtn = Theme.ModernButton.primary("立即下载");
-        dlBtn.addActionListener(e -> downloadSelected());
+        resultsTable.getColumns().addAll(titleCol, sizeCol, seedCol, leechCol, catCol, srcCol, dateCol);
+        resultsTable.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2 && resultsTable.getSelectionModel().getSelectedItem() != null) {
+                downloadSelected();
+            }
+        });
 
-        actionBtns.add(copyMagnetBtn);
-        actionBtns.add(parseBtn);
-        actionBtns.add(dlBtn);
+        HBox footer = new HBox(10);
+        footer.setAlignment(Pos.CENTER_LEFT);
 
-        footer.add(hintLabel, BorderLayout.WEST);
-        footer.add(actionBtns, BorderLayout.EAST);
-        add(footer, BorderLayout.SOUTH);
+        Label hintLabel = new Label(I18n.t("search.hint"));
+        hintLabel.getStyleClass().add("subtle-label");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        Button copyMagnetBtn = Theme.ghostButton(I18n.t("search.btn.copy"));
+        copyMagnetBtn.setOnAction(e -> copySelectedMagnet());
+
+        Button parseBtn = Theme.secondaryButton(I18n.t("search.btn.parse"));
+        parseBtn.setOnAction(e -> parseSelected());
+
+        Button dlBtn = Theme.primaryButton(I18n.t("search.btn.download"));
+        dlBtn.setOnAction(e -> downloadSelected());
+
+        footer.getChildren().addAll(hintLabel, spacer, copyMagnetBtn, parseBtn, dlBtn);
+
+        getChildren().addAll(titleStack, searchCard, statusBarPane, resultsTable, footer);
+    }
+
+    private Window ownerWindow() {
+        return getScene() != null ? getScene().getWindow() : null;
     }
 
     private void triggerSearch() {
         final String query = searchField.getText().trim();
         if (query.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请先输入搜索关键词。", "提示", JOptionPane.INFORMATION_MESSAGE);
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("search.msg.empty_query"));
             return;
         }
-        final String category = CATEGORY_VALUES[Math.max(0, categoryCombo.getSelectedIndex())];
-        final TorrentSearchService.SortOrder sort = SORT_VALUES[Math.max(0, sortCombo.getSelectedIndex())];
+        final String category = CATEGORY_VALUES[Math.max(0, categoryCombo.getSelectionModel().getSelectedIndex())];
+        final TorrentSearchService.SortOrder sort = SORT_VALUES[Math.max(0, sortCombo.getSelectionModel().getSelectedIndex())];
 
-        searchBtn.setEnabled(false);
-        searchBtn.setText("搜索中...");
-        statusBarPanel.removeAll();
-        statusSummaryLabel.setText("正在并行检索公开种子源: \"" + query + "\" ...");
-        statusBarPanel.add(statusSummaryLabel);
-        statusBarPanel.revalidate();
-        statusBarPanel.repaint();
+        searchBtn.setDisable(true);
+        searchBtn.setText(I18n.t("search.searching"));
+        statusBarPane.getChildren().setAll(statusSummaryLabel);
+        statusSummaryLabel.setText(I18n.t("search.status.running", query));
 
         if (onLog != null) {
-            onLog.accept("开始搜索 BT 种子: " + query);
+            onLog.accept(I18n.t("search.log.start", query));
         }
 
         Thread t = new Thread(() -> {
             TorrentSearchService service = new TorrentSearchService(config.resolveProxyConfig());
             TorrentSearchService.SearchResponse resp = service.search(query, category, sort, 25);
-            SwingUtilities.invokeLater(() -> {
-                searchBtn.setEnabled(true);
-                searchBtn.setText("搜索种子");
+            Platform.runLater(() -> {
+                searchBtn.setDisable(false);
+                searchBtn.setText(I18n.t("search.btn"));
                 currentResults.clear();
                 currentResults.addAll(resp.getResults());
-                rebuildTableRows();
+                tableItems.setAll(currentResults);
                 renderStatusBadges(resp);
                 if (onLog != null) {
-                    onLog.accept("种子搜索完成 [" + query + "]: 共 " + currentResults.size() + " 条去重结果");
+                    onLog.accept(I18n.t("search.log.done", query, currentResults.size()));
                 }
             });
         }, "ytdl-gui-bt-search");
@@ -323,50 +267,31 @@ public final class TorrentSearchPanel extends JPanel {
         if (currentResults.isEmpty()) {
             return;
         }
-        TorrentSearchService.SortOrder sort = SORT_VALUES[Math.max(0, sortCombo.getSelectedIndex())];
+        TorrentSearchService.SortOrder sort = SORT_VALUES[Math.max(0, sortCombo.getSelectionModel().getSelectedIndex())];
         TorrentSearchService.sortResults(currentResults, sort);
-        rebuildTableRows();
-    }
-
-    private void rebuildTableRows() {
-        tableModel.setRowCount(0);
-        for (TorrentSearchResult r : currentResults) {
-            tableModel.addRow(new Object[]{
-                    r.getTitle(),
-                    FormatUtils.formatBytes(r.getSizeBytes()),
-                    String.valueOf(r.getSeeders()),
-                    String.valueOf(r.getLeechers()),
-                    r.getCategory(),
-                    r.getSource(),
-                    r.getPublishedDate()
-            });
-        }
+        tableItems.setAll(currentResults);
     }
 
     private void renderStatusBadges(TorrentSearchService.SearchResponse resp) {
-        statusBarPanel.removeAll();
-        statusSummaryLabel.setText("共 " + resp.getResults().size() + " 条结果 · 数据源：");
-        statusBarPanel.add(statusSummaryLabel);
+        statusBarPane.getChildren().clear();
+        statusSummaryLabel.setText(I18n.t("search.status.done", resp.getResults().size()));
+        statusBarPane.getChildren().add(statusSummaryLabel);
         for (Map.Entry<String, String> entry : resp.getProviderStatuses().entrySet()) {
             boolean ok = !entry.getValue().startsWith("不可达");
             Theme.PillBadge badge = new Theme.PillBadge(
                     entry.getKey() + ": " + entry.getValue(),
-                    ok ? Theme.PILL_GREEN_BG : Theme.PILL_AMBER_BG,
-                    ok ? Theme.PILL_GREEN_FG : Theme.PILL_AMBER_FG
-            );
-            statusBarPanel.add(badge);
+                    ok ? "pill-green" : "pill-amber");
+            statusBarPane.getChildren().add(badge);
         }
-        statusBarPanel.revalidate();
-        statusBarPanel.repaint();
     }
 
     private TorrentSearchResult getSelectedResult() {
-        int row = resultsTable.getSelectedRow();
-        if (row < 0 || row >= currentResults.size()) {
-            JOptionPane.showMessageDialog(this, "请先在列表中选中一个种子。", "提示", JOptionPane.INFORMATION_MESSAGE);
+        TorrentSearchResult r = resultsTable.getSelectionModel().getSelectedItem();
+        if (r == null) {
+            Theme.showInfo(ownerWindow(), I18n.t("common.tip"), I18n.t("search.msg.select_one"));
             return null;
         }
-        return currentResults.get(row);
+        return r;
     }
 
     private void downloadSelected() {
@@ -389,10 +314,12 @@ public final class TorrentSearchPanel extends JPanel {
             return;
         }
         try {
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(r.getMagnetUri()), null);
-            JOptionPane.showMessageDialog(this, "已复制磁力链接到剪贴板！", "已复制", JOptionPane.INFORMATION_MESSAGE);
+            ClipboardContent content = new ClipboardContent();
+            content.putString(r.getMagnetUri());
+            Clipboard.getSystemClipboard().setContent(content);
+            Theme.showInfo(ownerWindow(), I18n.t("search.msg.copied_title"), I18n.t("search.msg.copied_body"));
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "复制失败: " + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+            Theme.showError(ownerWindow(), I18n.t("common.error"), I18n.t("search.msg.copy_fail", ex.getMessage()));
         }
     }
 }
