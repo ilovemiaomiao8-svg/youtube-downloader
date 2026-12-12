@@ -53,6 +53,9 @@ public final class GuiConfig {
     private boolean downloadDanmaku = false;
     private boolean downloadThumbnail = false;
     private boolean autoYtDlpFallback = true;
+    private boolean rpcEnabled = true;
+    private int rpcPort = 16890;
+    private String encryptedRpcToken = "";
     private BtConfig bt = new BtConfig();
     private NasConfig nas = new NasConfig();
 
@@ -191,6 +194,14 @@ public final class GuiConfig {
             skippedUpdateVersion = "";
         } else {
             skippedUpdateVersion = skippedUpdateVersion.trim();
+        }
+        if (rpcPort < 1024 || rpcPort > 65535) {
+            rpcPort = 16890;
+        }
+        if (encryptedRpcToken == null) {
+            encryptedRpcToken = "";
+        } else {
+            encryptedRpcToken = encryptedRpcToken.trim();
         }
         if (bt == null) {
             bt = new BtConfig();
@@ -360,6 +371,30 @@ public final class GuiConfig {
 
     public void setAutoYtDlpFallback(boolean autoYtDlpFallback) {
         this.autoYtDlpFallback = autoYtDlpFallback;
+    }
+
+    public boolean isRpcEnabled() {
+        return rpcEnabled;
+    }
+
+    public void setRpcEnabled(boolean rpcEnabled) {
+        this.rpcEnabled = rpcEnabled;
+    }
+
+    public int getRpcPort() {
+        return rpcPort;
+    }
+
+    public void setRpcPort(int rpcPort) {
+        this.rpcPort = (rpcPort >= 1024 && rpcPort <= 65535) ? rpcPort : 16890;
+    }
+
+    public String getEncryptedRpcToken() {
+        return encryptedRpcToken;
+    }
+
+    public void setEncryptedRpcToken(String encryptedRpcToken) {
+        this.encryptedRpcToken = encryptedRpcToken != null ? encryptedRpcToken.trim() : "";
     }
 
     public BtConfig getBt() {

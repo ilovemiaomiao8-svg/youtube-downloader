@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Download Studio Companion",
+  "version": "1.0.0",
+  "description": "One-click download handoff to Download Studio desktop app & Synology NAS Download Station.",
+  "permissions": [
+    "contextMenus",
+    "downloads",
+    "storage",
+    "notifications",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Download Studio Companion",
+    "default_popup": "popup.html"
+  }
+}

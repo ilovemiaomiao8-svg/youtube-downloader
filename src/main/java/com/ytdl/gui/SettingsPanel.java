@@ -9,6 +9,7 @@ import com.ytdl.nas.NasConfig;
 import com.ytdl.nas.NasFileService;
 import com.ytdl.nas.dsm.SynologyApiException;
 import com.ytdl.nas.security.NasTlsException;
+import com.ytdl.rpc.LocalRpcServer;
 import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.update.UpdateChecker;
 import com.ytdl.update.UpdateInfo;
@@ -127,6 +128,11 @@ public final class SettingsPanel extends VBox {
     private final Button installYtDlpBtn;
     private final Button installFfmpegBtn;
     private final Label toolsStatusLabel;
+
+    // Browser Extension & Local RPC
+    private final CheckBox rpcEnabledCheck;
+    private final Spinner<Integer> rpcPortSpinner;
+    private final Label rpcStatusLabel;
 
     public SettingsPanel(GuiConfig config,
                          DownloadTaskManager taskManager,
@@ -585,6 +591,34 @@ public final class SettingsPanel extends VBox {
 
         content.getChildren().add(createSectionCard(I18n.t("settings.card.media_tools"), mediaGrid));
 
+        // --- Card 9: Browser Extension & Local RPC ---
+        GridPane rpcGrid = createFormGrid();
+        r = 0;
+
+        rpcEnabledCheck = new CheckBox(I18n.t("settings.rpc.enable_check"));
+        rpcEnabledCheck.setSelected(config.isRpcEnabled());
+        rpcPortSpinner = createIntSpinner(1024, 65535, config.getRpcPort(), 96);
+        FlowPane rpcTopRow = createInlineFlow();
+        rpcTopRow.getChildren().addAll(rpcEnabledCheck, mutedLabel(I18n.t("settings.rpc.port_label")), rpcPortSpinner);
+        addRow(rpcGrid, r++, I18n.t("settings.rpc.enable_label"), rpcTopRow);
+
+        Button copyRpcTokenBtn = Theme.secondaryButton(I18n.t("settings.rpc.copy_token"));
+        copyRpcTokenBtn.setOnAction(e -> copyOrResetRpcToken(false));
+
+        Button resetRpcTokenBtn = Theme.ghostButton(I18n.t("settings.rpc.reset_token"));
+        resetRpcTokenBtn.setOnAction(e -> copyOrResetRpcToken(true));
+
+        rpcStatusLabel = new Label("");
+        rpcStatusLabel.getStyleClass().add("muted-label");
+        rpcStatusLabel.setWrapText(true);
+        refreshRpcStatusLabel();
+
+        FlowPane rpcActionRow = new FlowPane(10, 8, copyRpcTokenBtn, resetRpcTokenBtn, rpcStatusLabel);
+        rpcActionRow.setAlignment(Pos.CENTER_LEFT);
+        addRow(rpcGrid, r++, I18n.t("settings.rpc.token_label"), rpcActionRow);
+
+        content.getChildren().add(createSectionCard(I18n.t("settings.card.rpc"), rpcGrid));
+
         ScrollPane scroll = new ScrollPane(content);
         scroll.getStyleClass().add("clean-scroll");
         scroll.setFitToWidth(true);
@@ -661,6 +695,9 @@ public final class SettingsPanel extends VBox {
         downloadThumbnailCheck.setSelected(config.isDownloadThumbnail());
         autoYtDlpFallbackCheck.setSelected(config.isAutoYtDlpFallback());
         refreshToolsStatusLabel();
+        rpcEnabledCheck.setSelected(config.isRpcEnabled());
+        rpcPortSpinner.getValueFactory().setValue(config.getRpcPort());
+        refreshRpcStatusLabel();
 
         refreshBilibiliStatus();
     }
@@ -785,6 +822,47 @@ public final class SettingsPanel extends VBox {
         t.start();
     }
 
+    private void refreshRpcStatusLabel() {
+        if (config.isRpcEnabled()) {
+            rpcStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+            rpcStatusLabel.setText(I18n.t("settings.rpc.status_on", config.getRpcPort()));
+        } else {
+            rpcStatusLabel.setTextFill(Theme.TEXT_SECONDARY);
+            rpcStatusLabel.setText(I18n.t("settings.rpc.status_off"));
+        }
+    }
+
+    private void copyOrResetRpcToken(boolean regenerate) {
+        try {
+            com.ytdl.nas.security.NasSecretStore store = taskManager.getNasFileService().getSecretStore();
+            String plain = null;
+            if (!regenerate && config.getEncryptedRpcToken() != null && !config.getEncryptedRpcToken().isEmpty()) {
+                try {
+                    plain = store.decrypt(config.getEncryptedRpcToken());
+                } catch (Exception ignored) {
+                }
+            }
+            if (plain == null || plain.trim().isEmpty()) {
+                plain = LocalRpcServer.generateToken();
+                config.setEncryptedRpcToken(store.encrypt(plain));
+                config.save();
+            }
+            javafx.scene.input.ClipboardContent cc = new javafx.scene.input.ClipboardContent();
+            cc.putString(plain);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(cc);
+            rpcStatusLabel.setTextFill(Theme.PILL_GREEN_FG);
+            rpcStatusLabel.setText(regenerate
+                    ? I18n.t("settings.rpc.token_reset_ok")
+                    : I18n.t("settings.rpc.token_copied"));
+            if (regenerate && onSavedCallback != null) {
+                onSavedCallback.run();
+            }
+        } catch (Exception ex) {
+            rpcStatusLabel.setTextFill(Theme.ACCENT_RED);
+            rpcStatusLabel.setText(I18n.t("settings.rpc.token_fail", ex.getMessage()));
+        }
+    }
+
     private void openBilibiliQr() {
         try {
             DownloadService svc = taskManager.createService();
@@ -848,6 +926,8 @@ public final class SettingsPanel extends VBox {
         config.setDownloadDanmaku(downloadDanmakuCheck.isSelected());
         config.setDownloadThumbnail(downloadThumbnailCheck.isSelected());
         config.setAutoYtDlpFallback(autoYtDlpFallbackCheck.isSelected());
+        config.setRpcEnabled(rpcEnabledCheck.isSelected());
+        config.setRpcPort(getIntSpinnerValue(rpcPortSpinner));
 
         BtConfig bt = config.getBt();
         bt.setListenPort(getIntSpinnerValue(btPortSpinner));

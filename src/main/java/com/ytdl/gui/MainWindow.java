@@ -10,6 +10,7 @@ import com.ytdl.media.PlaylistInfo;
 import com.ytdl.net.DirectFileMetadata;
 import com.ytdl.net.HttpHelper;
 import com.ytdl.net.InputClassifier;
+import com.ytdl.rpc.LocalRpcServer;
 import com.ytdl.tools.ExternalToolsManager;
 import com.ytdl.update.PortableSelfUpdater;
 import com.ytdl.update.UpdateChecker;
@@ -75,6 +76,7 @@ public final class MainWindow {
     private static final AtomicReference<MainWindow> ACTIVE_WINDOW = new AtomicReference<>();
     private static final AtomicReference<UpdateInfo> DETECTED_UPDATE = new AtomicReference<>();
     private static final AtomicReference<TrayManager> TRAY_MANAGER = new AtomicReference<>();
+    private static final AtomicReference<LocalRpcServer> LOCAL_RPC_SERVER = new AtomicReference<>();
     private static final Set<String> NOTIFIED_COMPLETED_IDS = ConcurrentHashMap.newKeySet();
     private static volatile boolean INITIAL_COMPLETED_SEEDED = false;
     private static volatile boolean HAD_ACTIVE_TASKS = false;
@@ -727,6 +729,7 @@ public final class MainWindow {
                     refreshOutputDirChip();
                     refreshSidebarStatus();
                     applyClipboardWatcherState();
+                    syncLocalRpcServer();
                     synologyNasPanel.refreshHeaderFromConfig();
                     refreshAutoUploadNasButton();
                     appendLog(I18n.t("log.settings_updated", config.getThreads(), config.getMaxConcurrentTasks()));
@@ -766,6 +769,7 @@ public final class MainWindow {
         }
 
         ensureTrayInitialized();
+        syncLocalRpcServer();
 
         clipboardWatcher = new ClipboardWatcher(
                 detected -> ClipboardToastDialog.show(
@@ -908,6 +912,54 @@ public final class MainWindow {
         }
     }
 
+    private void syncLocalRpcServer() {
+        LocalRpcServer current = LOCAL_RPC_SERVER.get();
+        if (!config.isRpcEnabled()) {
+            if (current != null && LOCAL_RPC_SERVER.compareAndSet(current, null)) {
+                current.stop();
+                appendLog(I18n.t("log.rpc.stopped"));
+            }
+            return;
+        }
+        try {
+            String plainToken = resolveOrCreateRpcToken();
+            if (current != null && current.isRunning()
+                    && current.getBoundPort() == config.getRpcPort()
+                    && current.matchesToken(plainToken)) {
+                return;
+            }
+            if (current != null) {
+                current.stop();
+                LOCAL_RPC_SERVER.compareAndSet(current, null);
+            }
+            LocalRpcServer next = new LocalRpcServer(config, taskManager, config.getRpcPort(), plainToken);
+            next.start();
+            LOCAL_RPC_SERVER.set(next);
+            appendLog(I18n.t("log.rpc.started", next.getBoundPort()));
+        } catch (Exception ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            appendLog(I18n.t("log.rpc.fail", msg));
+        }
+    }
+
+    private String resolveOrCreateRpcToken() throws Exception {
+        com.ytdl.nas.security.NasSecretStore store = taskManager.getNasFileService().getSecretStore();
+        String enc = config.getEncryptedRpcToken();
+        if (enc != null && !enc.isEmpty() && com.ytdl.nas.security.NasSecretStore.isEncryptedEnvelope(enc)) {
+            try {
+                String dec = store.decrypt(enc);
+                if (dec != null && !dec.trim().isEmpty()) {
+                    return dec.trim();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        String fresh = LocalRpcServer.generateToken();
+        config.setEncryptedRpcToken(store.encrypt(fresh));
+        config.save();
+        return fresh;
+    }
+
     private void ensureTrayInitialized() {
         TrayManager existing = TRAY_MANAGER.get();
         if (existing != null) {
@@ -1014,6 +1066,10 @@ public final class MainWindow {
         TrayManager tray = TRAY_MANAGER.getAndSet(null);
         if (tray != null) {
             tray.dispose();
+        }
+        LocalRpcServer rpc = LOCAL_RPC_SERVER.getAndSet(null);
+        if (rpc != null) {
+            rpc.stop();
         }
         stage.hide();
 

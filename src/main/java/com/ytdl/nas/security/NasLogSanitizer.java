@@ -14,7 +14,7 @@ public final class NasLogSanitizer {
             "(?i)(^|[&?\\s,;\"'])((?:passwd|password|_sid|sid|did|device_id|otp_code|syno_?token|x-syno-token)=)([^&\\s\"',;]+)");
 
     private static final Pattern JSON_SECRET = Pattern.compile(
-            "(?i)(\"(?:passwd|password|_sid|sid|did|device_id|otp_code|synotoken|encryptedSecret|encryptedWebdavSecret|encryptedDeviceToken)\"\\s*:\\s*\")([^\"]+)(\")");
+            "(?i)(\"(?:passwd|password|_sid|sid|did|device_id|otp_code|synotoken|encryptedSecret|encryptedWebdavSecret|encryptedDeviceToken|encryptedRpcToken|apiKey|encryptedApiKey)\"\\s*:\\s*\")([^\"]+)(\")");
 
     private static final Pattern HEADER_SECRET = Pattern.compile(
             "(?i)((?:Authorization|X-SYNO-TOKEN|Cookie|Set-Cookie)\\s*:\\s*)([^\\r\\n]+)");

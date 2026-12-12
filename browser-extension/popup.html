@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Download Studio Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="top">
+    <div>
+      <div class="brand">Download Studio</div>
+      <div class="sub">Desktop &amp; Synology NAS Companion</div>
+    </div>
+    <span id="statusBadge" class="badge badge-muted">Checking...</span>
+  </header>
+
+  <section class="card">
+    <input id="urlInput" type="text" placeholder="Paste YouTube / Bilibili / HTTP / Magnet URL..." />
+    <div class="btn-row">
+      <button id="btnDownload" class="btn btn-primary">Download Locally</button>
+      <button id="btnPushNas" class="btn btn-secondary">Push to NAS</button>
+    </div>
+    <div id="actionMsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <span>Recent Tasks</span>
+      <button id="btnRefresh" class="btn-link">Refresh</button>
+    </div>
+    <div id="taskList" class="task-list"></div>
+  </section>
+
+  <details class="card settings">
+    <summary>Connection Settings (127.0.0.1 RPC)</summary>
+    <div class="field">
+      <label for="portInput">Local RPC Port</label>
+      <input id="portInput" type="number" min="1024" max="65535" value="16890" />
+    </div>
+    <div class="field">
+      <label for="tokenInput">API Bearer Token (from Desktop Settings)</label>
+      <input id="tokenInput" type="password" placeholder="Paste token from Settings -> Browser Extension" />
+    </div>
+    <label class="check-row">
+      <input id="interceptCheck" type="checkbox" />
+      <span>Auto-intercept browser downloads &ge; <input id="minMbInput" type="number" min="1" max="10000" value="10" class="inline-num" /> MB</span>
+    </label>
+    <button id="btnSaveCfg" class="btn btn-secondary full">Save &amp; Test Connection</button>
+  </details>
+
+  <script src="popup.js"></script>
+</body>
+</html>
