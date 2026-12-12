@@ -42,11 +42,17 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
-      - name: Build, test & package Windows portable ZIP
+      - name: Build & test Windows Fat JAR
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          mvn -B clean package
+
+      - name: Package Windows portable ZIP
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          call package-portable.bat
+          call package-portable.bat --skip-build
 
       - name: Smoke-test Windows portable CLI launcher
         if: runner.os == 'Windows'

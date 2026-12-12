@@ -72,7 +72,7 @@ jlink \
   --output "$STAGE_RUNTIME"
 
 cat > "$STAGE_LAUNCHER" <<'EOF'
-arguments=
+description=Download Studio CLI
 EOF
 
 echo "[INFO] Assembling portable app-image with jpackage..."

@@ -95,7 +95,8 @@ public final class BtInputParser {
         // 4. Local .torrent file
         if (lower.endsWith(".torrent")) {
             File file = new File(trimmed);
-            String name = file.getName();
+            int lastSep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+            String name = lastSep >= 0 ? trimmed.substring(lastSep + 1) : file.getName();
             if (name.toLowerCase(Locale.ROOT).endsWith(".torrent")) {
                 name = name.substring(0, name.length() - ".torrent".length());
             }
