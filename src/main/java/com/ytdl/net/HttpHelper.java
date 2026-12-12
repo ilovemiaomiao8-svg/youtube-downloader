@@ -96,6 +96,10 @@ public final class HttpHelper {
         return new HttpHelper(proxyConfig, connectTimeoutMs, readTimeoutMs, cookieFile, blockPrivateNet);
     }
 
+    public HttpHelper withReadTimeoutMs(int readTimeoutMs) {
+        return new HttpHelper(proxyConfig, connectTimeoutMs, Math.max(100, readTimeoutMs), cookieFile, blockPrivateNet);
+    }
+
     /**
      * Executes an HTTP POST request with a UTF-8 JSON body and returns the response string.
      */

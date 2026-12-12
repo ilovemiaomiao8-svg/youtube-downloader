@@ -11,6 +11,12 @@ public interface ProgressListener {
 
     void onComplete(String label, long totalBytes);
 
+    /**
+     * Optional lifecycle stage hook (e.g. "VERIFYING", "REMOTE_CHANGED", "FALLBACK_SINGLE_STREAM").
+     */
+    default void onStage(String label, String stage) {
+    }
+
     ProgressListener NOOP = new ProgressListener() {
         @Override
         public void onStart(String label, long totalBytes) {
