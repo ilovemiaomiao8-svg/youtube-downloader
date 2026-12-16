@@ -83,7 +83,7 @@ copy /y "%FAT_JAR%" "%STAGE_INPUT%\" >nul
 
 rem 5. Build trimmed embedded Java 21 runtime via jlink
 echo [INFO] Creating trimmed Java 21 runtime image with jlink...
-set "JLINK_MODULES=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.charsets,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.unsupported,jdk.zipfs"
+set "JLINK_MODULES=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.sql,java.xml,jdk.charsets,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.httpserver,jdk.jfr,jdk.unsupported,jdk.zipfs"
 "%JLINK_EXE%" ^
     --add-modules "%JLINK_MODULES%" ^
     --strip-debug ^

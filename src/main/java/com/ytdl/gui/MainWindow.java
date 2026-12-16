@@ -970,7 +970,7 @@ public final class MainWindow {
             next.start();
             LOCAL_RPC_SERVER.set(next);
             appendLog(I18n.t("log.rpc.started", next.getBoundPort()));
-        } catch (Exception ex) {
+        } catch (Exception | LinkageError ex) {
             String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             appendLog(I18n.t("log.rpc.fail", msg));
         }

@@ -35,6 +35,9 @@ public class UpdateCheckerTest {
     private String baseUrl;
     private volatile int responseStatus = 200;
     private volatile String responseBody = "{}";
+    private volatile String webRedirectTarget = null;
+    private volatile int webStatus = 200;
+    private String webUrl;
 
     @Before
     public void setUp() throws IOException {
@@ -47,8 +50,24 @@ public class UpdateCheckerTest {
                 os.write(bytes);
             }
         });
+        // Simulates github.com/<owner>/<repo>/releases/latest (302 -> /releases/tag/<tag>)
+        server.createContext("/web/releases/latest", exchange -> {
+            if (webRedirectTarget != null) {
+                exchange.getResponseHeaders().set("Location", webRedirectTarget);
+                exchange.sendResponseHeaders(302, -1);
+            } else {
+                exchange.sendResponseHeaders(webStatus, -1);
+            }
+            exchange.close();
+        });
+        server.createContext("/web/releases", exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
         server.start();
-        baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/releases/latest";
+        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+        baseUrl = origin + "/releases/latest";
+        webUrl = origin + "/web/releases/latest";
     }
 
     @After
@@ -150,14 +169,53 @@ public class UpdateCheckerTest {
         assertFalse("Untrusted download host must be stripped", info.hasDirectAssetDownload());
         assertEquals(UpdateChecker.RELEASES_PAGE_URL, info.getReleasePageUrl());
 
+        // Rate limited AND web fallback broken -> error still surfaces the 403
         responseStatus = 403;
         responseBody = "{\"message\": \"API rate limit exceeded\"}";
+        webRedirectTarget = null;
+        webStatus = 500;
+        UpdateChecker fallbackChecker = new UpdateChecker(http, baseUrl, webUrl, false);
         try {
-            checker.checkLatest("1.1.0");
-            fail("Expected IOException on HTTP 403 rate limit");
+            fallbackChecker.checkLatest("1.1.0");
+            fail("Expected IOException on HTTP 403 rate limit with failing fallback");
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("403"));
         }
+    }
+
+    @Test
+    public void testRateLimitFallsBackToWebRedirect() throws Exception {
+        responseStatus = 403;
+        responseBody = "{\"message\": \"API rate limit exceeded\"}";
+        HttpHelper http = new HttpHelper(ProxyConfig.direct(), 3000, 3000);
+        UpdateChecker checker = new UpdateChecker(http, baseUrl, webUrl, false);
+
+        webRedirectTarget = "/web/releases/tag/v1.3.0";
+        UpdateInfo info = checker.checkLatest("1.2.0");
+        assertTrue(info.isUpdateAvailable());
+        assertFalse(info.isNoReleasePublished());
+        assertEquals("1.3.0", info.getLatestVersion());
+        assertEquals("v1.3.0", info.getReleaseTag());
+        assertFalse("Web fallback cannot offer a direct asset", info.hasDirectAssetDownload());
+
+        webRedirectTarget = "/web/releases/tag/v1.2.0";
+        assertFalse(checker.checkLatest("1.2.0").isUpdateAvailable());
+
+        // No release published: /releases/latest redirects to /releases
+        webRedirectTarget = "/web/releases";
+        UpdateInfo none = checker.checkLatest("1.2.0");
+        assertFalse(none.isUpdateAvailable());
+        assertTrue(none.isNoReleasePublished());
+    }
+
+    @Test
+    public void testExtractTagFromReleaseUrl() {
+        assertEquals("v1.2.0", UpdateChecker.extractTagFromReleaseUrl(
+                "https://github.com/o/r/releases/tag/v1.2.0"));
+        assertEquals("v1.2.0+b1", UpdateChecker.extractTagFromReleaseUrl(
+                "https://github.com/o/r/releases/tag/v1.2.0%2Bb1"));
+        assertEquals("", UpdateChecker.extractTagFromReleaseUrl("https://github.com/o/r/releases"));
+        assertEquals("", UpdateChecker.extractTagFromReleaseUrl(null));
     }
 
     @Test

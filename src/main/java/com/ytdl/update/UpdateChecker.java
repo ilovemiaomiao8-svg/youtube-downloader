@@ -10,6 +10,7 @@ import com.ytdl.net.ProxyConfig;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +29,12 @@ public final class UpdateChecker {
             "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases";
     public static final String DEFAULT_LATEST_API_URL =
             "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest";
+    /**
+     * Non-API web endpoint that 302-redirects to {@code /releases/tag/<tag>}; not subject to the
+     * 60 req/h unauthenticated REST API rate limit, so it is used as a fallback on HTTP 403/429.
+     */
+    public static final String DEFAULT_LATEST_WEB_URL = RELEASES_PAGE_URL + "/latest";
+    private static final Pattern RELEASE_TAG_PATH_PATTERN = Pattern.compile("/releases/tag/([^/?#]+)/?$");
 
     private static final int CONNECT_TIMEOUT_MS = 8_000;
     private static final int READ_TIMEOUT_MS = 10_000;
@@ -36,6 +43,7 @@ public final class UpdateChecker {
 
     private final HttpHelper http;
     private final String latestApiUrl;
+    private final String latestWebUrl;
     private final boolean enforceTrustedGithubDownloadHost;
 
     public UpdateChecker(ProxyConfig proxyConfig) {
@@ -50,6 +58,18 @@ public final class UpdateChecker {
      * Package/test constructor allowing custom API endpoints (such as local mock HTTP servers).
      */
     public UpdateChecker(HttpHelper http, String latestApiUrl, boolean enforceTrustedGithubDownloadHost) {
+        this(http, latestApiUrl, DEFAULT_LATEST_WEB_URL, enforceTrustedGithubDownloadHost);
+    }
+
+    /**
+     * Package/test constructor allowing custom API and web-fallback endpoints.
+     */
+    public UpdateChecker(HttpHelper http,
+                         String latestApiUrl,
+                         String latestWebUrl,
+                         boolean enforceTrustedGithubDownloadHost) {
+        this.latestWebUrl = (latestWebUrl != null && !latestWebUrl.trim().isEmpty())
+                ? latestWebUrl.trim() : DEFAULT_LATEST_WEB_URL;
         this.http = http != null ? http : new HttpHelper(ProxyConfig.direct(), CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
         this.latestApiUrl = (latestApiUrl != null && !latestApiUrl.trim().isEmpty())
                 ? latestApiUrl.trim() : DEFAULT_LATEST_API_URL;
@@ -91,13 +111,98 @@ public final class UpdateChecker {
                     .build();
         }
         if (code == 403 || code == 429) {
-            throw new IOException("GitHub API rate limit reached (HTTP " + code + ")");
+            // REST API rate-limited: fall back to the web redirect, which has no such quota
+            try {
+                return checkViaWebRedirect(safeCurrent);
+            } catch (IOException fallbackError) {
+                throw new IOException("GitHub API rate limit reached (HTTP " + code
+                        + "); web fallback also failed: " + fallbackError.getMessage(), fallbackError);
+            }
         }
         if (code < 200 || code >= 300) {
             throw new IOException("Update check failed with HTTP " + code);
         }
 
         return parseReleaseJson(resp.getBody(), safeCurrent, enforceTrustedGithubDownloadHost);
+    }
+
+    /**
+     * Determines the latest release tag by following {@code github.com/<owner>/<repo>/releases/latest},
+     * which redirects to {@code /releases/tag/<tag>} (or to {@code /releases} when nothing is published).
+     * Only version info is available this way, so no direct asset download is offered; the user is
+     * pointed to the release page instead.
+     */
+    UpdateInfo checkViaWebRedirect(String safeCurrent) throws IOException {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Accept", "text/html");
+        headers.put("User-Agent", REPO_NAME + "/" + safeCurrent);
+
+        String finalUrl;
+        int status;
+        try (HttpHelper.OpenedConnection opened = http.openRequest("HEAD", latestWebUrl, headers)) {
+            finalUrl = opened.getFinalUrl();
+            status = opened.getStatusCode();
+        }
+        if (status == 404) {
+            throw new IOException("Release page not found (HTTP 404)");
+        }
+        if (status < 200 || status >= 300) {
+            throw new IOException("Release page returned HTTP " + status);
+        }
+        if (enforceTrustedGithubDownloadHost && !isTrustedReleaseUrl(finalUrl)) {
+            throw new IOException("Release page redirected to untrusted host: " + finalUrl);
+        }
+
+        String tag = extractTagFromReleaseUrl(finalUrl);
+        if (tag.isEmpty()) {
+            // /releases/latest redirects to /releases when no Release has been published yet
+            return UpdateInfo.builder()
+                    .currentVersion(safeCurrent)
+                    .latestVersion(safeCurrent)
+                    .releasePageUrl(RELEASES_PAGE_URL)
+                    .updateAvailable(false)
+                    .noReleasePublished(true)
+                    .build();
+        }
+        String latestVersion = normalizeVersion(tag);
+        if (latestVersion.isEmpty()) {
+            throw new IOException("Could not determine latest version from " + finalUrl);
+        }
+        // /releases/latest never points at drafts or pre-releases
+        boolean newer = compareVersions(latestVersion, safeCurrent) > 0;
+        return UpdateInfo.builder()
+                .currentVersion(safeCurrent)
+                .latestVersion(latestVersion)
+                .releaseTag(tag)
+                .releaseName(tag)
+                .releasePageUrl(enforceTrustedGithubDownloadHost ? finalUrl : RELEASES_PAGE_URL)
+                .updateAvailable(newer)
+                .noReleasePublished(false)
+                .build();
+    }
+
+    static String extractTagFromReleaseUrl(String url) {
+        if (url == null) {
+            return "";
+        }
+        String path;
+        try {
+            path = URI.create(url.trim()).getRawPath();
+        } catch (Exception e) {
+            return "";
+        }
+        if (path == null) {
+            return "";
+        }
+        Matcher m = RELEASE_TAG_PATH_PATTERN.matcher(path);
+        if (!m.find()) {
+            return "";
+        }
+        try {
+            return URLDecoder.decode(m.group(1).replace("+", "%2B"), "UTF-8").trim();
+        } catch (Exception e) {
+            return m.group(1).trim();
+        }
     }
 
     static UpdateInfo parseReleaseJson(String jsonBody,

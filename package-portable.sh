@@ -62,7 +62,7 @@ mkdir -p "$STAGE_INPUT" "$OUT_DIR"
 cp "$FAT_JAR" "$STAGE_INPUT/"
 
 echo "[INFO] Creating trimmed Java 21 runtime image with jlink..."
-JLINK_MODULES="java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.charsets,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.unsupported,jdk.zipfs"
+JLINK_MODULES="java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.sql,java.xml,jdk.charsets,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.httpserver,jdk.jfr,jdk.unsupported,jdk.zipfs"
 jlink \
   --add-modules "$JLINK_MODULES" \
   --strip-debug \
