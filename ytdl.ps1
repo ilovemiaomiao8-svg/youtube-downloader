@@ -2,7 +2,7 @@
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$JarPath = Join-Path $ProjectDir "target\youtube-downloader-1.2.0.jar"
+$JarPath = Join-Path $ProjectDir "target\youtube-downloader-1.2.1.jar"
 
 if (-not (Test-Path $JarPath)) {
     Write-Host "[INFO] Executable JAR not found. Building with Maven..."

@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/Java-21+-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" />
   <img src="https://img.shields.io/badge/JavaFX%2021-AtlantaFX-3B82F6?style=for-the-badge" alt="JavaFX 21 + AtlantaFX" />
-  <img src="https://img.shields.io/badge/Version-1.2.0-FF1E4D?style=for-the-badge" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/Version-1.2.1-FF1E4D?style=for-the-badge" alt="Version 1.2.1" />
   <img src="https://img.shields.io/badge/%E7%BA%AFJava%E5%90%88%E5%B9%B6-1080p60%20MP4-06B6D4?style=for-the-badge" alt="纯 Java 1080p60 MP4" />
   <img src="https://img.shields.io/badge/%E5%8F%8C%E8%AF%AD%E6%94%AF%E6%8C%81-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-10B981?style=for-the-badge" alt="中英双语" />
 </p>
@@ -131,7 +131,7 @@
 mvn clean package
 ```
 
-构建完成后将生成单体可执行 JAR：`target/youtube-downloader-1.2.0.jar`。
+构建完成后将生成单体可执行 JAR：`target/youtube-downloader-1.2.1.jar`。
 
 ### 2. 启动桌面工作台（JavaFX + AtlantaFX）
 
@@ -140,7 +140,7 @@ mvn clean package
 .\ytdl-gui.bat
 
 :: 或直接通过 java -jar 启动（自动跟随系统语言；也可通过 -Dytdl.lang=zh 或 -Dytdl.lang=en 指定语言）
-java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-downloader-1.2.0.jar --gui
+java -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true -jar target/youtube-downloader-1.2.1.jar --gui
 ```
 
 ### 3. 命令行与交互模式

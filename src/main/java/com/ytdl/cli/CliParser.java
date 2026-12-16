@@ -10,7 +10,7 @@ import com.ytdl.net.HttpHelper;
  */
 public final class CliParser {
 
-    public static final String APP_VERSION = "1.2.0";
+    public static final String APP_VERSION = "1.2.1";
 
     private CliParser() {
     }
